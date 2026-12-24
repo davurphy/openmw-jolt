@@ -17,6 +17,11 @@ CSVRender::WorldspaceWidget& CSVRender::EditMode::getWorldspaceWidget()
     return *mWorldspaceWidget;
 }
 
+const CSVRender::WorldspaceWidget& CSVRender::EditMode::getWorldspaceWidget() const
+{
+    return *mWorldspaceWidget;
+}
+
 CSVRender::EditMode::EditMode(
     WorldspaceWidget* worldspaceWidget, const QIcon& icon, unsigned int mask, const QString& tooltip, QWidget* parent)
     : ModeButton(icon, tooltip, parent)
@@ -83,6 +88,8 @@ void CSVRender::EditMode::dragEnterEvent(QDragEnterEvent* event) {}
 void CSVRender::EditMode::dropEvent(QDropEvent* event) {}
 
 void CSVRender::EditMode::dragMoveEvent(QDragMoveEvent* event) {}
+
+void CSVRender::EditMode::dragLeaveEvent(QDragLeaveEvent* event) {}
 
 void CSVRender::EditMode::mouseMoveEvent(QMouseEvent* event) {}
 

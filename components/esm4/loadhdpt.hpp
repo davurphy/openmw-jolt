@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2019, 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -33,6 +36,8 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/gameformat.hpp>
+#include <components/esm/path.hpp>
 
 namespace ESM4
 {
@@ -43,11 +48,12 @@ namespace ESM4
     {
         ESM::FormId mId; // from the header
         std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
         std::uint64_t mExtraFlags2;
 
         std::string mEditorId;
         std::string mFullName;
-        std::string mModel;
+        ESM::Path mModel;
 
         std::uint8_t mData;
         std::uint32_t mType;
@@ -72,6 +78,14 @@ namespace ESM4
         };
 
         std::vector<ESM::FormId> mExtraParts;
+
+        struct TextureSwap // FO3, FNV, TES5
+        {
+            std::string mShape; // target shape e.g. BeardGoatee:0
+            ESM::FormId mTextureSet; // new texture set
+            std::int32_t mIndex; // index in the model
+        };
+        std::vector<TextureSwap> mTextureSwaps;
 
         std::array<std::string, 3> mTriFile;
         ESM::FormId mBaseTexture;

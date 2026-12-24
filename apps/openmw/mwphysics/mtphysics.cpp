@@ -1,6 +1,7 @@
 #include "mtphysics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <functional>
@@ -14,9 +15,8 @@
 #include <Jolt/Core/JobSystem.h>
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
-
-#include <osg/Stats>
 
 #include "components/debug/debuglog.hpp"
 #include "components/misc/convert.hpp"
@@ -26,14 +26,13 @@
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 
-#include "../mwrender/joltdebugdraw.hpp"
-
 #include "../mwworld/class.hpp"
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
 #include "actor.hpp"
+#include "debugdrawer.hpp"
 #include "joltfilters.hpp"
 #include "movementsolver.hpp"
 #include "object.hpp"
@@ -281,7 +280,7 @@ namespace
 namespace MWPhysics
 {
     PhysicsTaskScheduler::PhysicsTaskScheduler(float physicsDt, JPH::PhysicsSystem* physicsSystem,
-        MWRender::JoltDebugDrawer* debugDrawer, JPH::JobSystem* jobSystem)
+        DebugDrawer* debugDrawer, JPH::JobSystem* jobSystem)
         : mPhysicsSystem(physicsSystem)
         , mJobSystem(jobSystem)
         , mDefaultPhysicsDt(physicsDt)
@@ -296,15 +295,10 @@ namespace MWPhysics
         , mAdvanceSimulation(false)
         , mNextLOS(0)
         , mFrameNumber(0)
-        , mTimer(osg::Timer::instance())
         , mPrevStepCount(1)
         , mBudget(physicsDt)
         , mAsyncBudget(0.0f)
         , mBudgetCursor(0)
-        , mAsyncStartTime(0)
-        , mTimeBegin(0)
-        , mTimeEnd(0)
-        , mFrameStart(0)
         , mHasPendingTimingStats(false)
         , mSimulationBarrier(nullptr)
     {
@@ -317,8 +311,8 @@ namespace MWPhysics
 
     std::tuple<unsigned, float> PhysicsTaskScheduler::calculateStepConfig(float timeAccum) const
     {
-        int maxAllowedSteps = 2;
-        int numSteps = static_cast<int>(timeAccum / mDefaultPhysicsDt);
+        unsigned maxAllowedSteps = 2;
+        unsigned numSteps = static_cast<unsigned>(timeAccum / mDefaultPhysicsDt);
 
         // adjust maximum step count based on whether we're likely physics bottlenecked or not
         // if maxAllowedSteps ends up higher than numSteps, we will not invoke delta time
@@ -335,13 +329,13 @@ namespace MWPhysics
         // ensure sane minimum value
         budgetMeasurement = std::max(0.00001f, budgetMeasurement);
         // we're spending almost or more than realtime per physics frame; limit to a single step
-        if (budgetMeasurement > 0.95)
+        if (budgetMeasurement > 0.95f)
             maxAllowedSteps = 1;
         // physics is fairly cheap; limit based on expense
-        if (budgetMeasurement < 0.5)
-            maxAllowedSteps = static_cast<int>(std::ceil(1.0 / budgetMeasurement));
+        if (budgetMeasurement < 0.5f)
+            maxAllowedSteps = static_cast<unsigned>(std::ceil(1.f / budgetMeasurement));
         // limit to a reasonable amount
-        maxAllowedSteps = std::min(10, maxAllowedSteps);
+        maxAllowedSteps = std::min(10u, maxAllowedSteps);
 
         // fall back to delta time for this frame if fixed timestep physics would fall behind
         float actualDelta = mDefaultPhysicsDt;
@@ -358,29 +352,29 @@ namespace MWPhysics
             actualDelta = std::max(actualDelta, mDefaultPhysicsDt);
         }
 
-        return std::make_tuple(static_cast<unsigned>(numSteps), actualDelta);
+        return std::make_tuple(numSteps, actualDelta);
     }
 
     void PhysicsTaskScheduler::applyQueuedMovements(float& timeAccum, std::vector<Simulation>& simulations,
-        osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats)
+        Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
     {
         // This function is called before Jolt physics step is taken, main thread
         assert(mSimulations != &simulations);
-        prepareWork(timeAccum, simulations, frameStart, frameNumber, stats);
+        prepareWork(timeAccum, simulations, statsEpoch, frameNumber, stats);
     }
 
     void PhysicsTaskScheduler::prepareWork(float& timeAccum, std::vector<Simulation>& simulations,
-        osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats)
+        Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
     {
         // This function run in the main thread to prepare data for job dispatch
-        osg::Timer_t timeStart = mTimer->tick();
+        const auto timeStart = Misc::FrameClock::now();
 
         // start by finishing previous background computation
         syncSimulation();
 
         if (mAdvanceSimulation)
-            mAsyncBudget.update(mTimer->delta_s(mAsyncStartTime, mTimeEnd), mPrevStepCount, mBudgetCursor);
-        updateStats(frameStart, frameNumber, stats);
+            mAsyncBudget.update(Misc::secondsBetween(mAsyncStartTime, mTimeEnd), mPrevStepCount, mBudgetCursor);
+        updateStats(statsEpoch, frameNumber, stats);
 
         auto [numSteps, newDelta] = calculateStepConfig(timeAccum);
         timeAccum -= static_cast<float>(numSteps) * newDelta;
@@ -408,8 +402,8 @@ namespace MWPhysics
             mHasPendingTimingStats = true;
 
             // Resets simulation timers
-            mAsyncStartTime = mTimer->tick();
-            mBudget.update(mTimer->delta_s(timeStart, mTimer->tick()), 1, mBudgetCursor);
+            mAsyncStartTime = Misc::FrameClock::now();
+            mBudget.update(Misc::secondsBetween(timeStart, Misc::FrameClock::now()), 1, mBudgetCursor);
 
             // Dispatches jobs to be completed asynchronously (probably)
             // physics system must call syncSimulation to guarantee they have completed
@@ -493,13 +487,16 @@ namespace MWPhysics
     {
         MaybeExclusiveLock lock(mLOSCacheMutex, mLockingPolicy);
 
-        auto req = LOSRequest(actor1, actor2);
-        auto result = std::find(mLOSCache.begin(), mLOSCache.end(), req);
+        assert(actor1 != actor2);
+        // A request and its reverse share a cache entry.
+        const auto [first, second] = std::minmax(actor1, actor2);
+        const std::array<const Actor*, 2> actors{ first.get(), second.get() };
+        auto result = std::ranges::find(mLOSCache, actors, &LOSRequest::mRawActors);
         if (result == mLOSCache.end())
         {
-            req.mResult = hasLineOfSight(actor1.get(), actor2.get());
-            mLOSCache.push_back(req);
-            return req.mResult;
+            const bool visible = hasLineOfSight(first.get(), second.get());
+            mLOSCache.push_back({ .mActors = { first, second }, .mRawActors = actors, .mResult = visible });
+            return visible;
         }
         result->mAge = 0;
         return result->mResult;
@@ -553,8 +550,11 @@ namespace MWPhysics
         JPH::RVec3 to = Misc::Convert::toJolt<JPH::RVec3>(
             actor2->getCollisionObjectPosition() + osg::Vec3f(0.0f, 0.0f, actor2EyeHeight));
 
-        auto diff = to - from;
-        JPH::RRayCast ray(from, Misc::Convert::toJolt<JPH::Vec3>(diff));
+        const JPH::RVec3 diff = to - from;
+        if (diff.IsNearZero())
+            return true;
+
+        const JPH::RRayCast ray(from, Misc::Convert::toJolt<JPH::Vec3>(diff));
 
         const std::uint32_t broadPhaseLayer = static_cast<std::uint32_t>(BroadPhaseLayers::WORLD.GetValue());
         if (broadPhaseLayer >= 32)
@@ -563,10 +563,13 @@ namespace MWPhysics
         MaskedBroadPhaseLayerFilter broadphaseLayerFilter(broadPhaseMask);
         MaskedObjectLayerFilter objectLayerFilter(Layers::WORLD | Layers::HEIGHTMAP | Layers::DOOR);
 
-        JPH::RayCastResult ioHit;
-        const bool didRayHit
-            = mPhysicsSystem->GetNarrowPhaseQuery().CastRay(ray, ioHit, broadphaseLayerFilter, objectLayerFilter);
-        return !didRayHit;
+        // Any blocker is enough, there is no need to find the closest one.
+        JPH::RayCastSettings settings;
+        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+        JPH::AnyHitCollisionCollector<JPH::CastRayCollector> collector;
+        mPhysicsSystem->GetNarrowPhaseQuery().CastRay(
+            ray, settings, collector, broadphaseLayerFilter, objectLayerFilter);
+        return !collector.HadHit();
     }
 
     void PhysicsTaskScheduler::doSimulation()
@@ -622,25 +625,27 @@ namespace MWPhysics
         afterPostSim();
     }
 
-    void PhysicsTaskScheduler::updateStats(osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats)
+    void PhysicsTaskScheduler::updateStats(
+        Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
     {
         if (!stats.collectStats("engine"))
             return;
         if (mHasPendingTimingStats && mFrameNumber == frameNumber - 1)
         {
-            stats.setAttribute(mFrameNumber, "physicsworker_time_begin", mTimer->delta_s(mFrameStart, mTimeBegin));
-            stats.setAttribute(mFrameNumber, "physicsworker_time_taken", mTimer->delta_s(mTimeBegin, mTimeEnd));
-            stats.setAttribute(mFrameNumber, "physicsworker_time_end", mTimer->delta_s(mFrameStart, mTimeEnd));
+            stats.setAttribute(mFrameNumber, "physicsworker_time_begin", Misc::secondsBetween(mStatsEpoch, mTimeBegin));
+            stats.setAttribute(mFrameNumber, "physicsworker_time_taken", Misc::secondsBetween(mTimeBegin, mTimeEnd));
+            stats.setAttribute(mFrameNumber, "physicsworker_time_end", Misc::secondsBetween(mStatsEpoch, mTimeEnd));
             mHasPendingTimingStats = false;
         }
-        mFrameStart = frameStart;
-        mTimeBegin = mTimer->tick();
+        mStatsEpoch = statsEpoch;
+        mTimeBegin = Misc::FrameClock::now();
         mFrameNumber = frameNumber;
     }
 
     void PhysicsTaskScheduler::debugDraw()
     {
-        mDebugDrawer->step();
+        if (mDebugDrawer != nullptr)
+            mDebugDrawer->step();
     }
 
     void* PhysicsTaskScheduler::getUserPointer(const JPH::BodyID bodyId) const
@@ -699,6 +704,6 @@ namespace MWPhysics
                 std::remove_if(mLOSCache.begin(), mLOSCache.end(), [](const LOSRequest& req) { return req.mStale; }),
                 mLOSCache.end());
         }
-        mTimeEnd = mTimer->tick();
+        mTimeEnd = Misc::FrameClock::now();
     }
 }

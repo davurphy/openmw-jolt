@@ -8,10 +8,6 @@
 #include <memory>
 #include <vector>
 
-#include <osg/Group>
-#include <osg/Stats>
-#include <osg/Timer>
-
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
@@ -24,6 +20,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/SimShapeFilter.h>
@@ -51,8 +48,6 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
-
-#include "../mwrender/joltdebugdraw.hpp"
 
 #include "../mwworld/class.hpp"
 
@@ -274,7 +269,9 @@ namespace MWPhysics
         }
     }
 
-    PhysicsSystem::PhysicsSystem(Resource::ResourceSystem* resourceSystem, osg::ref_ptr<osg::Group> parentNode)
+    PhysicsSystem::PhysicsSystem(Resource::ResourceSystem* resourceSystem, const DebugDrawerFactory& createDebugDrawer,
+        GetNodeTransformRelativeToBase getNodeTransformRelativeToBase,
+        IsNodeIntersectionDisabled isNodeIntersectionDisabled)
         : mShapeManager(
             std::make_unique<Resource::PhysicsShapeManager>(resourceSystem->getVFS(), resourceSystem->getSceneManager(),
                 resourceSystem->getNifFileManager(), Settings::cells().mCacheExpiryDelay))
@@ -284,7 +281,8 @@ namespace MWPhysics
         , mProjectileId(0)
         , mWaterHeight(0)
         , mWaterEnabled(false)
-        , mParentNode(std::move(parentNode))
+        , mGetNodeTransformRelativeToBase(std::move(getNodeTransformRelativeToBase))
+        , mIsNodeIntersectionDisabled(std::move(isNodeIntersectionDisabled))
         , mPhysicsDt(1.f / 60.f)
     {
         mResourceSystem->addResourceManager(mShapeManager.get());
@@ -324,10 +322,11 @@ namespace MWPhysics
         mPhysicsSystem.SetSimShapeFilter(&sSimShapeFilter);
         mPhysicsSystem.SetSimCollideBodyVsBody(simCollideBodyVsBody);
         mPhysicsSystem.SetContactListener(&mContactListener);
-        mPhysicsSystem.SetGravity(JPH::Vec3(0, 0, Constants::GravityConst * Constants::UnitsPerMeter));
+        mPhysicsSystem.SetGravity(JPH::Vec3(0, 0, -Constants::GravityUnits));
 
         // Debug helper
-        mJoltDebugDrawer = std::make_unique<MWRender::JoltDebugDrawer>(mParentNode, &mPhysicsSystem, mDebugDrawEnabled);
+        if (createDebugDrawer)
+            mDebugDrawer = createDebugDrawer(mPhysicsSystem);
 
         // Detect number of wanted async threads, if 0 then use single threaded job system
         unsigned numThreads = getNumThreads(detectLockingPolicy());
@@ -343,7 +342,7 @@ namespace MWPhysics
 
         // Create a job scheduler responsible for simulating the game world (actors etc)
         mTaskScheduler = std::make_unique<PhysicsTaskScheduler>(
-            mPhysicsDt, &mPhysicsSystem, mJoltDebugDrawer.get(), mPhysicsJobSystem.get());
+            mPhysicsDt, &mPhysicsSystem, mDebugDrawer.get(), mPhysicsJobSystem.get());
     }
 
     PhysicsSystem::~PhysicsSystem()
@@ -381,7 +380,8 @@ namespace MWPhysics
     {
         mDebugDrawEnabled = !mDebugDrawEnabled;
 
-        mJoltDebugDrawer->setDebugMode(mDebugDrawEnabled);
+        if (mDebugDrawer != nullptr)
+            mDebugDrawer->setDebugMode(mDebugDrawEnabled);
         return mDebugDrawEnabled;
     }
 
@@ -619,15 +619,9 @@ namespace MWPhysics
 
         const JPH::Body& body = lock.GetBody();
 
-        // Get body world space translation + shape local space bound
-        osg::Vec3f translation = Misc::Convert::toOsg(body.GetCenterOfMassTransform().GetTranslation());
-        JPH::AABox bounds = body.GetShape()->GetLocalBounds();
+        const JPH::AABox& bounds = body.GetWorldSpaceBounds();
 
-        // Convert local space bounds to world space
-        osg::Vec3f min = osg::Vec3f(bounds.mMin.GetX(), bounds.mMin.GetY(), bounds.mMin.GetZ()) + translation;
-        osg::Vec3f max = osg::Vec3f(bounds.mMax.GetX(), bounds.mMax.GetY(), bounds.mMax.GetZ()) + translation;
-
-        return osg::BoundingBox(min, max);
+        return osg::BoundingBox(Misc::Convert::toOsg(bounds.mMin), Misc::Convert::toOsg(bounds.mMax));
     }
 
     osg::Vec3f PhysicsSystem::getCollisionObjectPosition(const MWWorld::ConstPtr& actor) const
@@ -712,11 +706,11 @@ namespace MWPhysics
         mPhysicsSystem.OptimizeBroadPhase();
     }
 
-    void PhysicsSystem::addHeightField(
-        const float* heights, int x, int y, int size, int verts, float minH, float maxH, const osg::Object* holdObject)
+    void PhysicsSystem::addHeightField(const float* heights, int x, int y, int size, int verts, float minH, float maxH,
+        std::shared_ptr<const ESMTerrain::LandObject> holdObject)
     {
-        mHeightFields[std::make_pair(x, y)]
-            = std::make_unique<HeightField>(heights, x, y, size, verts, minH, maxH, holdObject, mTaskScheduler.get());
+        mHeightFields[std::make_pair(x, y)] = std::make_unique<HeightField>(
+            heights, x, y, size, verts, minH, maxH, std::move(holdObject), mTaskScheduler.get());
     }
 
     void PhysicsSystem::removeHeightField(int x, int y)
@@ -740,10 +734,10 @@ namespace MWPhysics
         if (ptr.mRef->mData.mPhysicsPostponed)
             return;
 
-        VFS::Path::Normalized animationMesh(mesh);
-        if (ptr.getClass().useAnim())
-            animationMesh = Misc::ResourceHelpers::correctActorModelPath(mesh, mResourceSystem->getVFS());
-        osg::ref_ptr<Resource::PhysicsShapeInstance> shapeInstance = mShapeManager->getInstance(animationMesh);
+        const VFS::Path::Normalized animationMesh = ptr.getClass().useAnim()
+            ? Misc::ResourceHelpers::correctActorModelPath(mesh, mResourceSystem->getVFS())
+            : VFS::Path::Normalized(mesh);
+        std::shared_ptr<Resource::PhysicsShapeInstance> shapeInstance = mShapeManager->getInstance(animationMesh);
         if (!shapeInstance || !shapeInstance->mCollisionShape)
         {
             return;
@@ -888,7 +882,7 @@ namespace MWPhysics
     {
         VFS::Path::Normalized animationMesh
             = Misc::ResourceHelpers::correctActorModelPath(mesh, mResourceSystem->getVFS());
-        osg::ref_ptr<const Resource::PhysicsShape> shape = mShapeManager->getShape(animationMesh);
+        std::shared_ptr<const Resource::PhysicsShape> shape = mShapeManager->getShape(animationMesh);
 
         // Try to get shape from basic model as fallback for creatures
         if (!ptr.getClass().isNpc() && shape && shape->mCollisionBox.mExtents.length2() == 0)
@@ -907,7 +901,7 @@ namespace MWPhysics
         const bool canWaterWalk = effects.getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() > 0;
 
         auto actor = std::make_shared<Actor>(
-            ptr, shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
+            ptr, *shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
 
         mActors.emplace(ptr.mRef, std::move(actor));
     }
@@ -915,7 +909,7 @@ namespace MWPhysics
     int PhysicsSystem::addProjectile(
         const MWWorld::Ptr& caster, const osg::Vec3f& position, VFS::Path::NormalizedView mesh, bool computeRadius)
     {
-        osg::ref_ptr<Resource::PhysicsShapeInstance> shapeInstance = mShapeManager->getInstance(mesh);
+        std::shared_ptr<Resource::PhysicsShapeInstance> shapeInstance = mShapeManager->getInstance(mesh);
         assert(shapeInstance);
         float radius = computeRadius ? shapeInstance->mCollisionBox.mExtents.length() / 2.f : 1.f;
 
@@ -970,7 +964,8 @@ namespace MWPhysics
             return;
 
         std::scoped_lock lock(mTaskScheduler->getSimulationMutex());
-        animatedObject->second = object->animateCollisionShapes();
+        animatedObject->second
+            = object->animateCollisionShapes(mGetNodeTransformRelativeToBase, mIsNodeIntersectionDisabled);
     }
 
     void PhysicsSystem::clearQueuedMovement()
@@ -995,20 +990,18 @@ namespace MWPhysics
             auto ptr = physicActor->getPtr();
             if (!ptr.getClass().isMobile(ptr))
                 continue;
-            float waterlevel = -std::numeric_limits<float>::max();
-            const MWWorld::CellStore* cell = ptr.getCell();
-            if (cell->getCell()->hasWater())
-                waterlevel = cell->getWaterLevel();
 
+            const MWWorld::CellStore& cell = *ptr.getCell();
             const auto& stats = ptr.getClass().getCreatureStats(ptr);
             const MWMechanics::MagicEffects& effects = stats.getMagicEffects();
 
+            float waterlevel = -std::numeric_limits<float>::max();
             bool waterCollision = false;
-            if (cell->getCell()->hasWater() && effects.getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() > 0)
+            if (cell.getCell()->hasWater())
             {
-                if (physicActor->getCollisionMode()
-                    || !world->isUnderwater(ptr.getCell(), ptr.getRefData().getPosition().asVec3()))
-                    waterCollision = true;
+                waterlevel = cell.getWaterLevel();
+                if (physicActor->getCollisionMode())
+                    waterCollision = effects.getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() != 0;
             }
 
             physicActor->setCanWaterWalk(waterCollision);
@@ -1030,8 +1023,8 @@ namespace MWPhysics
         }
     }
 
-    void PhysicsSystem::stepSimulation(
-        float dt, bool skipSimulation, osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats)
+    void PhysicsSystem::stepSimulation(float dt, bool skipSimulation, Misc::FrameClock::time_point statsEpoch,
+        unsigned int frameNumber, Misc::FrameStats& stats)
     {
         // We cannot modify shapes at runtime while there is a body query going on (such as actor collision)
         // so we must update all animated objects first when we are guaranteed to not be having any physics queries
@@ -1039,7 +1032,7 @@ namespace MWPhysics
             std::scoped_lock lock(mTaskScheduler->getSimulationMutex());
             for (auto& [animatedObject, changed] : mAnimatedObjects)
             {
-                if (animatedObject->animateCollisionShapes())
+                if (animatedObject->animateCollisionShapes(mGetNodeTransformRelativeToBase, mIsNodeIntersectionDisabled))
                 {
                     assert(mObjects.find(animatedObject->getPtr().mRef) != mObjects.end());
                     changed = true;
@@ -1050,12 +1043,8 @@ namespace MWPhysics
                 }
             }
         }
-
-        for (const MWWorld::LiveCellRefBase* ref : Object::consumeCollidedObjects())
-        {
-            if (const auto it = mObjects.find(ref); it != mObjects.end())
-                it->second->resetCollisions();
-        }
+        // A hit published by a worker after this point counts toward the new render frame, even on a zero-step frame.
+        mTaskScheduler->advanceCollisionFrame();
 
         mTimeAccum += dt;
         mTimeAccumJolt += dt;
@@ -1068,7 +1057,7 @@ namespace MWPhysics
             prepareSimulation(mTimeAccum >= mPhysicsDt, simulations);
 
             // Runs world simulation for required steps, modifies mTimeAccum
-            mTaskScheduler->applyQueuedMovements(mTimeAccum, simulations, frameStart, frameNumber, stats);
+            mTaskScheduler->applyQueuedMovements(mTimeAccum, simulations, statsEpoch, frameNumber, stats);
         }
 
         // Synchronize/commit all transform updates for actors and objects
@@ -1264,7 +1253,7 @@ namespace MWPhysics
         return collector.hasHit();
     }
 
-    void PhysicsSystem::reportStats(unsigned int frameNumber, osg::Stats& stats) const
+    void PhysicsSystem::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
     {
         stats.setAttribute(frameNumber, "Physics Actors", static_cast<double>(mActors.size()));
         stats.setAttribute(frameNumber, "Physics Objects", static_cast<double>(mObjects.size()));
@@ -1274,8 +1263,8 @@ namespace MWPhysics
 
     void PhysicsSystem::reportCollision(const osg::Vec3f& position, const osg::Vec3f& normal)
     {
-        if (mDebugDrawEnabled)
-            mJoltDebugDrawer->addCollision(position, normal);
+        if (mDebugDrawEnabled && mDebugDrawer != nullptr)
+            mDebugDrawer->addCollision(position, normal);
     }
 
     const JPH::BodyLockInterfaceLocking& PhysicsSystem::getBodyLockInterface() const
@@ -1324,33 +1313,5 @@ namespace MWPhysics
         : mIsInStorm(MWBase::Environment::get().getWorld()->isInStorm())
         , mStormDirection(MWBase::Environment::get().getWorld()->getStormDirection())
     {
-    }
-
-    LOSRequest::LOSRequest(const std::weak_ptr<Actor>& a1, const std::weak_ptr<Actor>& a2)
-        : mResult(false)
-        , mStale(false)
-        , mAge(0)
-    {
-        // we use raw actor pointer pair to uniquely identify request
-        // sort the pointer value in ascending order to not duplicate equivalent requests, eg. getLOS(A, B) and
-        // getLOS(B, A)
-        auto* raw1 = a1.lock().get();
-        auto* raw2 = a2.lock().get();
-        assert(raw1 != raw2);
-        if (raw1 < raw2)
-        {
-            mActors = { a1, a2 };
-            mRawActors = { raw1, raw2 };
-        }
-        else
-        {
-            mActors = { a2, a1 };
-            mRawActors = { raw2, raw1 };
-        }
-    }
-
-    bool operator==(const LOSRequest& lhs, const LOSRequest& rhs) noexcept
-    {
-        return lhs.mRawActors == rhs.mRawActors;
     }
 }

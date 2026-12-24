@@ -1,5 +1,7 @@
 #include "foreachphysicsobject.hpp"
 
+#include <memory>
+
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/cellref.hpp>
 #include <components/esm3/esmreader.hpp>
@@ -104,7 +106,7 @@ namespace Resource
                 if (cellRef.mType != ESM::REC_STAT)
                     model = Misc::ResourceHelpers::correctActorModelPath(model, &vfs);
 
-                osg::ref_ptr<const Resource::PhysicsShape> shape = [&] {
+                std::shared_ptr<const Resource::PhysicsShape> shape = [&] {
                     try
                     {
                         return physicsShapeManager.getShape(Misc::ResourceHelpers::correctMeshPath(model));
@@ -113,7 +115,7 @@ namespace Resource
                     {
                         Log(Debug::Warning) << "Failed to load cell ref \"" << cellRef.mRefId << "\" model \"" << model
                                             << "\": " << e.what();
-                        return osg::ref_ptr<const Resource::PhysicsShape>();
+                        return std::shared_ptr<const Resource::PhysicsShape>();
                     }
                 }();
 

@@ -16,14 +16,15 @@
 
 #include <osg/BoundingBox>
 #include <osg/Quat>
-#include <osg/Timer>
-#include <osg/ref_ptr>
 
+#include <components/misc/framestats.hpp>
 #include <components/vfs/pathutil.hpp>
 
 #include "../mwworld/ptr.hpp"
 
+#include "debugdrawer.hpp"
 #include "joltlisteners.hpp"
+#include "object.hpp"
 #include "raycasting.hpp"
 
 namespace JPH
@@ -35,33 +36,24 @@ namespace JPH
     class BodyLockInterfaceLocking;
 }
 
-namespace osg
-{
-    class Group;
-    class Object;
-    class Stats;
-}
-
-namespace MWRender
-{
-    class JoltDebugDrawer;
-}
-
 namespace Resource
 {
     class PhysicsShapeManager;
     class ResourceSystem;
 }
 
+namespace ESMTerrain
+{
+    class LandObject;
+}
+
 namespace MWPhysics
 {
     class MWWater;
     class HeightField;
-    class Object;
     class Actor;
     class PhysicsTaskScheduler;
     class Projectile;
-    enum ScriptedCollisionType : char;
 
     using ActorMap = std::unordered_map<const MWWorld::LiveCellRefBase*, std::shared_ptr<Actor>>;
 
@@ -74,14 +66,12 @@ namespace MWPhysics
 
     struct LOSRequest
     {
-        LOSRequest(const std::weak_ptr<Actor>& a1, const std::weak_ptr<Actor>& a2);
         std::array<std::weak_ptr<Actor>, 2> mActors;
         std::array<const Actor*, 2> mRawActors;
-        bool mResult;
-        bool mStale;
-        int mAge;
+        bool mResult = false;
+        bool mStale = false;
+        int mAge = 0;
     };
-    bool operator==(const LOSRequest& lhs, const LOSRequest& rhs) noexcept;
 
     struct ActorFrameData
     {
@@ -147,7 +137,9 @@ namespace MWPhysics
     class PhysicsSystem : public RayCastingInterface
     {
     public:
-        PhysicsSystem(Resource::ResourceSystem* resourceSystem, osg::ref_ptr<osg::Group> parentNode);
+        PhysicsSystem(Resource::ResourceSystem* resourceSystem, const DebugDrawerFactory& createDebugDrawer,
+            GetNodeTransformRelativeToBase getNodeTransformRelativeToBase,
+            IsNodeIntersectionDisabled isNodeIntersectionDisabled = {});
         virtual ~PhysicsSystem();
 
         Resource::PhysicsShapeManager* getShapeManager();
@@ -182,7 +174,7 @@ namespace MWPhysics
         void updatePosition(const MWWorld::Ptr& ptr);
 
         void addHeightField(const float* heights, int x, int y, int size, int verts, float minH, float maxH,
-            const osg::Object* holdObject);
+            std::shared_ptr<const ESMTerrain::LandObject> holdObject);
 
         void removeHeightField(int x, int y);
 
@@ -191,8 +183,8 @@ namespace MWPhysics
         bool toggleCollisionMode();
 
         /// Determine new position based on all queued movements, then clear the list.
-        void stepSimulation(
-            float dt, bool skipSimulation, osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats);
+        void stepSimulation(float dt, bool skipSimulation, Misc::FrameClock::time_point statsEpoch,
+            unsigned int frameNumber, Misc::FrameStats& stats);
 
         /// Apply new positions to actors
         void moveActors();
@@ -236,6 +228,9 @@ namespace MWPhysics
         /// @note The collision shape's origin is in its center, so the position returned can be described as center of
         /// the actor collision box in world space.
         osg::Vec3f getCollisionObjectPosition(const MWWorld::ConstPtr& actor) const;
+
+        /// Get the configured duration of a single physics step in seconds.
+        float getPhysicsDt() const { return mPhysicsDt; }
 
         /// Get bounding box in world space of the given object.
         osg::BoundingBox getBoundingBox(const MWWorld::ConstPtr& object) const;
@@ -283,9 +278,7 @@ namespace MWPhysics
         bool isAreaOccupiedByOtherActor(const osg::Vec3f& position, const float radius,
             std::span<const MWWorld::ConstPtr> ignore, std::vector<MWWorld::Ptr>* occupyingActors) const;
 
-        float getPhysicsDt() const { return mPhysicsDt; }
-
-        void reportStats(unsigned int frameNumber, osg::Stats& stats) const;
+        void reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const;
 
         inline const JPH::BodyLockInterfaceLocking& getBodyLockInterface() const;
 
@@ -334,9 +327,9 @@ namespace MWPhysics
 
         std::unique_ptr<MWWater> mWaterInstance;
 
-        std::unique_ptr<MWRender::JoltDebugDrawer> mJoltDebugDrawer;
-
-        osg::ref_ptr<osg::Group> mParentNode;
+        std::unique_ptr<DebugDrawer> mDebugDrawer;
+        GetNodeTransformRelativeToBase mGetNodeTransformRelativeToBase;
+        IsNodeIntersectionDisabled mIsNodeIntersectionDisabled;
 
         float mPhysicsDt;
 

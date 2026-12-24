@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2019-2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -35,7 +38,7 @@ void ESM4::LevelledNpc::load(ESM4::Reader& reader)
 {
     mId = reader.getFormIdFromHeader();
     mFlags = reader.hdr().record.flags;
-    // std::uint32_t esmVer = reader.esmVersion(); // currently unused
+    mGameFormat = reader.gameFormat();
 
     while (reader.getSubRecordHeader())
     {
@@ -72,7 +75,8 @@ void ESM4::LevelledNpc::load(ESM4::Reader& reader)
                     else
                         throw std::runtime_error("ESM4::LVLN::load - " + mEditorId + " LVLO size error");
                 }
-                //              else if (esmVer == ESM::VER_094 || esmVer == ESM::VER_170 || isFONV)
+                //              else if (format == ESM::GameFormat::FO3 || format == ESM::GameFormat::FNV
+                //              || format == ESM::GameFormat::TES5)
                 //              {
                 //                  std::uint32_t level;
                 //                  reader.get(level);

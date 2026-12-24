@@ -34,7 +34,7 @@ namespace Resource
 {
     struct PhysicsObject
     {
-        osg::ref_ptr<const Resource::PhysicsShape> mShape;
+        std::shared_ptr<const Resource::PhysicsShape> mShape;
         ESM::Position mPosition;
         float mScale;
     };

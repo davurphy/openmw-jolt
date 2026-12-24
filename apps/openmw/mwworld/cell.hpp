@@ -3,9 +3,12 @@
 
 #include <osg/Vec2i>
 
+#include <components/esm/defs.hpp>
 #include <components/esm/esmbridge.hpp>
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm/refid.hpp>
+
+#include <vector>
 
 namespace ESM
 {
@@ -14,6 +17,7 @@ namespace ESM
 
 namespace ESM4
 {
+    struct AcousticSpace;
     struct Cell;
 }
 
@@ -41,7 +45,7 @@ namespace MWWorld
         bool isQuasiExterior() const { return mIsQuasiExterior; }
         bool hasWater() const { return mHasWater; }
         bool noSleep() const { return mNoSleep; }
-        const ESM::RefId& getRegion() const { return mRegion; }
+        ESM::RefId getRegion(ESM::RegionDataType type = ESM::RegionDataType::None) const;
         std::string_view getNameId() const { return mNameID; }
         std::string_view getDisplayName() const { return mDisplayname; }
         std::string_view getDescription() const { return mDescription; }
@@ -55,6 +59,8 @@ namespace MWWorld
             return ESM::ExteriorCellLocation(mGridPos.x(), mGridPos.y(), getWorldSpace());
         }
 
+        const ESM4::AcousticSpace* getAcousticSpace() const { return mAcousticSpace; }
+
     private:
         bool mIsExterior;
         bool mIsQuasiExterior;
@@ -64,12 +70,14 @@ namespace MWWorld
         osg::Vec2i mGridPos;
         std::string mDisplayname; // How the game displays it
         std::string mNameID; // The name that will be used by the script and console commands
-        ESM::RefId mRegion;
+        std::vector<ESM::RefId> mRegions;
         ESM::RefId mId;
         ESM::RefId mParent;
         float mWaterHeight;
         std::string mDescription;
         MoodData mMood;
+
+        const ESM4::AcousticSpace* mAcousticSpace = nullptr;
     };
 }
 

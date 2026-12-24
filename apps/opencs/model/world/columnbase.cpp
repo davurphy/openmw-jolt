@@ -21,6 +21,11 @@ std::string CSMWorld::ColumnBase::getTitle() const
     return Columns::getName(static_cast<Columns::ColumnId>(mColumnId));
 }
 
+std::vector<CSMWorld::UniversalId::Type> CSMWorld::ColumnBase::getRecordTypes() const
+{
+    return {};
+}
+
 int CSMWorld::ColumnBase::getId() const
 {
     return mColumnId;
@@ -125,6 +130,11 @@ const CSMWorld::ColumnBase& CSMWorld::NestableColumn::nestedColumn(int subColumn
         throw std::logic_error("Tried to access nested column of the non-nest column");
 
     return *mNestedColumns.at(subColumn);
+}
+
+int CSMWorld::NestableColumn::nestedColumnCount() const
+{
+    return static_cast<int>(mNestedColumns.size());
 }
 
 CSMWorld::NestableColumn::NestableColumn(int columnId, CSMWorld::ColumnBase::Display displayType, int flag)

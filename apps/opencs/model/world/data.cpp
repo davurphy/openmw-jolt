@@ -144,7 +144,8 @@ CSMWorld::Data::Data(ToUTF8::FromType encoding, const Files::PathContainer& data
     , mArchives(archives)
     , mVFS(std::make_unique<VFS::Manager>())
 {
-    VFS::registerArchives(mVFS.get(), Files::Collections(mDataPaths), mArchives, true, &mEncoder.getStatelessEncoder());
+    VFS::registerArchives(
+        mVFS.get(), Files::Collections(mDataPaths), mArchives, true, {}, &mEncoder.getStatelessEncoder());
 
     mResourcesManager.setVFS(mVFS.get());
 
@@ -152,17 +153,19 @@ CSMWorld::Data::Data(ToUTF8::FromType encoding, const Files::PathContainer& data
     mResourceSystem
         = std::make_unique<Resource::ResourceSystem>(mVFS.get(), expiryDelay, &mEncoder.getStatelessEncoder());
 
-    Shader::ShaderManager::DefineMap defines
-        = mResourceSystem->getSceneManager()->getShaderManager().getGlobalDefines();
-    Shader::ShaderManager::DefineMap shadowDefines = SceneUtil::ShadowManager::getShadowsDisabledDefines();
-    defines["forcePPL"] = "0"; // Don't force per-pixel lighting
-    defines["clamp"] = "1"; // Clamp lighting
-    defines["preLightEnv"] = "0"; // Apply environment maps after lighting like Morrowind
-    defines["radialFog"] = "0";
-    defines["lightingModel"] = "0";
-    defines["reverseZ"] = "0";
-    defines["waterRefraction"] = "0";
+    auto defines = Shader::getDefaultDefines();
+
+    defines["classicFalloff"] = "1";
+
+    auto shadowDefines = SceneUtil::ShadowManager::getShadowsDisabledDefines();
+
+    osg::ref_ptr<SceneUtil::LightManager> lightManager
+        = new SceneUtil::LightManager(SceneUtil::LightSettings{}, mResourceSystem.get());
+    auto lightDefines = lightManager->getLightDefines();
+
     for (const auto& define : shadowDefines)
+        defines[define.first] = define.second;
+    for (const auto& define : lightDefines)
         defines[define.first] = define.second;
     mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(defines);
 
@@ -684,8 +687,8 @@ CSMWorld::Data::Data(ToUTF8::FromType encoding, const Files::PathContainer& data
 
 CSMWorld::Data::~Data()
 {
-    for (std::vector<QAbstractItemModel*>::iterator iter(mModels.begin()); iter != mModels.end(); ++iter)
-        delete *iter;
+    for (auto* model : mModels)
+        delete model;
 }
 
 std::shared_ptr<Resource::ResourceSystem> CSMWorld::Data::getResourceSystem()
@@ -1089,15 +1092,20 @@ int CSMWorld::Data::startLoading(const std::filesystem::path& path, bool base, b
 void CSMWorld::Data::loadFallbackEntries()
 {
     // Load default marker definitions, if game files do not have them for some reason
-    std::pair<std::string, std::string> staticMarkers[] = { std::make_pair("DivineMarker", "marker_divine.nif"),
-        std::make_pair("DoorMarker", "marker_arrow.nif"), std::make_pair("NorthMarker", "marker_north.nif"),
-        std::make_pair("TempleMarker", "marker_temple.nif"), std::make_pair("TravelMarker", "marker_travel.nif") };
+    static const std::pair<ESM::RefId, std::string_view> staticMarkers[] = {
+        { ESM::RefId::stringRefId("DivineMarker"), "marker_divine.nif" },
+        { ESM::RefId::stringRefId("DoorMarker"), "marker_arrow.nif" },
+        { ESM::RefId::stringRefId("NorthMarker"), "marker_north.nif" },
+        { ESM::RefId::stringRefId("TempleMarker"), "marker_temple.nif" },
+        { ESM::RefId::stringRefId("TravelMarker"), "marker_travel.nif" },
+    };
 
-    std::pair<std::string, std::string> doorMarkers[] = { std::make_pair("PrisonMarker", "marker_prison.nif") };
+    static const std::pair<ESM::RefId, std::string_view> doorMarkers[] = {
+        { ESM::RefId::stringRefId("PrisonMarker"), "marker_prison.nif" },
+    };
 
-    for (const auto& [id, model] : staticMarkers)
+    for (const auto& [refId, model] : staticMarkers)
     {
-        const ESM::RefId refId = ESM::RefId::stringRefId(id);
         if (mReferenceables.searchId(refId) == -1)
         {
             ESM::Static newMarker;
@@ -1111,9 +1119,8 @@ void CSMWorld::Data::loadFallbackEntries()
         }
     }
 
-    for (const auto& [id, model] : doorMarkers)
+    for (const auto& [refId, model] : doorMarkers)
     {
-        const ESM::RefId refId = ESM::RefId::stringRefId(id);
         if (mReferenceables.searchId(refId) == -1)
         {
             ESM::Door newMarker;
@@ -1466,7 +1473,8 @@ std::vector<ESM::RefId> CSMWorld::Data::getIds(bool listDeleted) const
 void CSMWorld::Data::assetsChanged()
 {
     mVFS.get()->reset();
-    VFS::registerArchives(mVFS.get(), Files::Collections(mDataPaths), mArchives, true, &mEncoder.getStatelessEncoder());
+    VFS::registerArchives(
+        mVFS.get(), Files::Collections(mDataPaths), mArchives, true, {}, &mEncoder.getStatelessEncoder());
 
     const UniversalId assetTableIds[] = { UniversalId::Type_Meshes, UniversalId::Type_Icons, UniversalId::Type_Musics,
         UniversalId::Type_SoundsRes, UniversalId::Type_Textures, UniversalId::Type_Videos };

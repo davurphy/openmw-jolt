@@ -27,7 +27,7 @@ namespace CSVRender
         resetHeights();
     }
 
-    osg::ref_ptr<const ESMTerrain::LandObject> TerrainStorage::getLand(ESM::ExteriorCellLocation cellLocation)
+    std::shared_ptr<const ESMTerrain::LandObject> TerrainStorage::getLand(ESM::ExteriorCellLocation cellLocation)
     {
         // The cell isn't guaranteed to have Land. This is because the terrain implementation
         // has to wrap the vertices of the last row and column to the next cell, which may be a nonexisting cell
@@ -37,13 +37,28 @@ namespace CSVRender
             return nullptr;
 
         const ESM::Land& land = mData.getLand().getRecord(index).get();
-        return new ESMTerrain::LandObject(
+        return std::make_shared<const ESMTerrain::LandObject>(
             land, ESM::Land::DATA_VHGT | ESM::Land::DATA_VNML | ESM::Land::DATA_VCLR | ESM::Land::DATA_VTEX);
     }
 
-    const std::string* TerrainStorage::getLandTexture(std::uint16_t index, int plugin)
+    const VFS::Path::Normalized* TerrainStorage::getLandTexture(std::uint16_t index, int plugin)
     {
         return mData.getLandTextures().getLandTexture(index, plugin);
+    }
+
+    const ESM4::LandTexture* TerrainStorage::getEsm4LandTexture(ESM::RefId ltexId) const
+    {
+        throw std::runtime_error("getEsm4LandTexture not implemented");
+    }
+
+    const ESM4::TextureSet* TerrainStorage::getEsm4TextureSet(ESM::RefId txstId) const
+    {
+        throw std::runtime_error("getEsm4TextureSet not implemented");
+    }
+
+    Bgsm::MaterialFilePtr TerrainStorage::getEsm4Material(VFS::Path::NormalizedView path) const
+    {
+        throw std::runtime_error("getEsm4Material not implemented");
     }
 
     void TerrainStorage::setAlteredHeight(int inCellX, int inCellY, float height)
@@ -59,15 +74,14 @@ namespace CSVRender
 
     float TerrainStorage::getSumOfAlteredAndTrueHeight(int cellX, int cellY, int inCellX, int inCellY)
     {
-        float height = 0.f;
-
-        const int index
-            = mData.getLand().searchId(ESM::RefId::stringRefId(CSMWorld::Land::createUniqueRecordId(cellX, cellY)));
+        const auto& land = mData.getLand();
+        float height = ESM::Land::DEFAULT_HEIGHT;
+        const int index = land.searchId(ESM::RefId::stringRefId(CSMWorld::Land::createUniqueRecordId(cellX, cellY)));
         if (index == -1) // no land!
             return height;
 
-        const ESM::Land::LandData* landData = mData.getLand().getRecord(index).get().getLandData(ESM::Land::DATA_VHGT);
-        height = landData->mHeights[inCellY * ESM::Land::LAND_SIZE + inCellX];
+        if (const ESM::Land::LandData* landData = land.getRecord(index).get().getLandData(ESM::Land::DATA_VHGT))
+            height = landData->mHeights[inCellY * ESM::Land::LAND_SIZE + inCellX];
         return mAlteredHeight[inCellY * ESM::Land::LAND_SIZE + inCellX] + height;
     }
 

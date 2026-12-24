@@ -122,6 +122,8 @@ namespace Nif
 
         void read(NIFStream* nif) override;
         void post(Reader& nif) override;
+
+        const NiNode* findRootCollisionNode(bool recursive) const;
     };
 
     struct NiGeometry : NiAVObject
@@ -292,7 +294,16 @@ namespace Nif
 
     struct NiBillboardNode : NiNode
     {
-        int mMode;
+        enum class BillboardMode : uint16_t
+        {
+            AlwaysFaceCamera = 0,
+            RotateAboutUp = 1,
+            RigidFaceCamera = 2,
+            AlwaysFaceCenter = 3,
+            RigidFaceCenter = 4,
+            BSRotateAboutUp = 5,
+        };
+        BillboardMode mMode;
 
         void read(NIFStream* nif) override;
     };
@@ -369,11 +380,11 @@ namespace Nif
         osg::Vec4f mVertex; // Bitangent X is stored in the fourth component
         std::array<Misc::float16_t, 4> mHalfVertex; // Ditto
         std::array<Misc::float16_t, 2> mUV;
-        std::array<char, 4> mNormal; // Bitangent Y is stored in the fourth component
-        std::array<char, 4> mTangent; // Bitangent Z is stored in the fourth component
-        std::array<char, 4> mVertColor;
+        std::array<std::uint8_t, 4> mNormal; // Bitangent Y is stored in the fourth component
+        std::array<std::uint8_t, 4> mTangent; // Bitangent Z is stored in the fourth component
+        std::array<std::uint8_t, 4> mVertColor;
         std::array<Misc::float16_t, 4> mBoneWeights;
-        std::array<char, 4> mBoneIndices;
+        std::array<std::uint8_t, 4> mBoneIndices;
         float mEyeData;
 
         void read(NIFStream* nif, uint16_t flags);
@@ -398,6 +409,8 @@ namespace Nif
 
         void read(NIFStream* nif) override;
         void post(Reader& nif) override;
+
+        std::unique_ptr<JPH::MeshShapeSettings> getCollisionShape() const;
     };
 
     struct BSDynamicTriShape : BSTriShape
@@ -531,6 +544,33 @@ namespace Nif
 
         void read(NIFStream* nif) override;
     };
+
+    constexpr bool isTypeNiGeometry(int type)
+    {
+        switch (type)
+        {
+            case RC_NiTriShape:
+            case RC_NiTriStrips:
+            case RC_NiLines:
+            case RC_BSLODTriShape:
+            case RC_BSSegmentedTriShape:
+                return true;
+        }
+        return false;
+    }
+
+    constexpr bool isTypeBSGeometry(int type)
+    {
+        switch (type)
+        {
+            case RC_BSTriShape:
+            case RC_BSDynamicTriShape:
+            case RC_BSMeshLODTriShape:
+            case RC_BSSubIndexTriShape:
+                return true;
+        }
+        return false;
+    }
 
 }
 #endif

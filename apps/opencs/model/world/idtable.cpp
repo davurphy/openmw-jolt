@@ -22,6 +22,7 @@
 
 #include "collectionbase.hpp"
 #include "columnbase.hpp"
+#include "variantconversion.hpp"
 
 CSMWorld::IdTable::IdTable(CollectionBase* idCollection, unsigned int features)
     : IdTableBase(features)
@@ -51,7 +52,10 @@ QVariant CSMWorld::IdTable::data(const QModelIndex& index, int role) const
         return QVariant();
 
     if (role == ColumnBase::Role_Display)
-        return QVariant(mIdCollection->getColumn(index.column()).mDisplayType);
+    {
+        const ColumnBase* column = mIdCollection->getCellColumn(index.row(), index.column());
+        return column ? QVariant(column->mDisplayType) : QVariant();
+    }
 
     if (role == ColumnBase::Role_ColumnId)
         return QVariant(getColumnId(index.column()));
@@ -59,8 +63,12 @@ QVariant CSMWorld::IdTable::data(const QModelIndex& index, int role) const
     if ((role != Qt::DisplayRole && role != Qt::EditRole))
         return QVariant();
 
-    if (role == Qt::EditRole && !mIdCollection->getColumn(index.column()).isEditable())
-        return QVariant();
+    if (role == Qt::EditRole)
+    {
+        const ColumnBase* column = mIdCollection->getCellColumn(index.row(), index.column());
+        if (!column || !column->isEditable())
+            return QVariant();
+    }
 
     return mIdCollection->getData(index.row(), index.column());
 }
@@ -85,12 +93,24 @@ QVariant CSMWorld::IdTable::headerData(int section, Qt::Orientation orientation,
     if (role == ColumnBase::Role_ColumnId)
         return getColumnId(section);
 
+    if (role == ColumnBase::Role_RecordTypes)
+    {
+        QVariantList types;
+        for (UniversalId::Type type : mIdCollection->getColumn(section).getRecordTypes())
+            types.append(static_cast<int>(type));
+        return types;
+    }
+
     return QVariant();
 }
 
 bool CSMWorld::IdTable::setData(const QModelIndex& index, const QVariant& value, int role)
 {
-    if (mIdCollection->getColumn(index.column()).isEditable() && role == Qt::EditRole)
+    if (!index.isValid() || role != Qt::EditRole)
+        return false;
+
+    const ColumnBase* column = mIdCollection->getCellColumn(index.row(), index.column());
+    if (column && column->isEditable())
     {
         mIdCollection->setData(index.row(), index.column(), value);
 
@@ -128,18 +148,22 @@ Qt::ItemFlags CSMWorld::IdTable::flags(const QModelIndex& index) const
     if (!index.isValid())
         return Qt::ItemFlags();
 
-    Qt::ItemFlags flags = Qt::ItemIsSelectable | Qt::ItemIsEnabled;
-
-    if (mIdCollection->getColumn(index.column()).isUserEditable())
-        flags |= Qt::ItemIsEditable;
-
     int blockedColumn = searchColumnIndex(Columns::ColumnId_Blocked);
     if (blockedColumn != -1 && blockedColumn != index.column())
     {
         bool isBlocked = mIdCollection->getData(index.row(), blockedColumn).toInt();
         if (isBlocked)
-            flags = Qt::ItemIsSelectable; // not enabled (to grey out)
+            return Qt::ItemIsSelectable; // not enabled (to grey out)
     }
+
+    Qt::ItemFlags flags = Qt::ItemIsSelectable | Qt::ItemIsEnabled;
+
+    const ColumnBase* column = mIdCollection->getCellColumn(index.row(), index.column());
+    if (!column)
+        return flags;
+
+    if (column->isUserEditable())
+        flags |= Qt::ItemIsEditable;
 
     return flags;
 }
@@ -199,9 +223,9 @@ void CSMWorld::IdTable::addRecordWithData(
 
     mIdCollection->appendBlankRecord(refId, type);
 
-    for (std::map<int, QVariant>::const_iterator iter(data.begin()); iter != data.end(); ++iter)
+    for (const auto& [column, value] : data)
     {
-        mIdCollection->setData(index, iter->first, iter->second);
+        mIdCollection->setData(index, column, value);
     }
 
     endInsertRows();
@@ -316,8 +340,8 @@ std::pair<CSMWorld::UniversalId, std::string> CSMWorld::IdTable::view(int row) c
 
         if (cellColumn != -1 && idColumn != -1)
         {
-            id = mIdCollection->getData(row, cellColumn).toString().toUtf8().constData();
-            hint = "r:" + std::string(mIdCollection->getData(row, idColumn).toString().toUtf8().constData());
+            id = getString(mIdCollection->getData(row, cellColumn));
+            hint = "r:" + getString(mIdCollection->getData(row, idColumn));
         }
     }
     else if (getFeatures() & Feature_ViewId)
@@ -326,7 +350,7 @@ std::pair<CSMWorld::UniversalId, std::string> CSMWorld::IdTable::view(int row) c
 
         if (column != -1)
         {
-            id = mIdCollection->getData(row, column).toString().toUtf8().constData();
+            id = getString(mIdCollection->getData(row, column));
             hint = "c:" + id;
         }
     }

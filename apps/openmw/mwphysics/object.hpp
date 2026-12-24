@@ -3,11 +3,15 @@
 
 #include "ptrholder.hpp"
 
-#include <osg/Node>
-
-#include <map>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <mutex>
-#include <vector>
+#include <optional>
+#include <type_traits>
+
+#include <osg/Matrixf>
 
 namespace Resource
 {
@@ -18,22 +22,26 @@ namespace MWPhysics
 {
     class PhysicsTaskScheduler;
 
-    enum ScriptedCollisionType : char
+    enum ScriptedCollisionType : std::uint8_t
     {
-        ScriptedCollisionType_None = 0,
         ScriptedCollisionType_Actor = 1,
         // Note that this isn't 3, colliding with a player doesn't count as colliding with an actor
         ScriptedCollisionType_Player = 2
     };
 
+    using GetNodeTransformRelativeToBase
+        = std::function<std::optional<osg::Matrixf>(const MWWorld::Ptr& ptr, int nifRecordIndex)>;
+
+    using IsNodeIntersectionDisabled = std::function<bool(const MWWorld::Ptr& ptr, int nifRecordIndex)>;
+
     class Object final : public PtrHolder
     {
     public:
-        Object(const MWWorld::Ptr& ptr, osg::ref_ptr<Resource::PhysicsShapeInstance> shapeInstance, osg::Quat rotation,
-            int collisionType, PhysicsTaskScheduler* scheduler);
+        Object(const MWWorld::Ptr& ptr, std::shared_ptr<Resource::PhysicsShapeInstance> shapeInstance,
+            osg::Quat rotation, int collisionType, PhysicsTaskScheduler* scheduler);
         ~Object() override;
 
-        const Resource::PhysicsShapeInstance* getShapeInstance() const;
+        const std::shared_ptr<Resource::PhysicsShapeInstance>& getShapeInstance() const;
         void setScale(float scale);
         void setRotation(osg::Quat quat);
         void updatePosition();
@@ -45,18 +53,24 @@ namespace MWPhysics
         bool isAnimated() const;
         /// @brief update object shape
         /// @return true if shape changed
-        bool animateCollisionShapes();
+        bool animateCollisionShapes(const GetNodeTransformRelativeToBase& getNodeTransform,
+            const IsNodeIntersectionDisabled& isNodeIntersectionDisabled);
         bool collidedWith(ScriptedCollisionType type) const;
         void addCollision(ScriptedCollisionType type);
-        void resetCollisions();
-        static std::vector<const MWWorld::LiveCellRefBase*> consumeCollidedObjects();
 
         bool isScaleIdentity() const { return mScale == osg::Vec3f(1.0f, 1.0f, 1.0f); }
 
     private:
-        osg::ref_ptr<Resource::PhysicsShapeInstance> mShapeInstance;
+        struct alignas(std::uint64_t) ScriptedCollisionState
+        {
+            std::uint32_t mFrame = 0;
+            std::uint32_t mFlags = 0;
+        };
+        static_assert(sizeof(ScriptedCollisionState) == sizeof(std::uint64_t));
+        static_assert(std::has_unique_object_representations_v<ScriptedCollisionState>);
+
+        std::shared_ptr<Resource::PhysicsShapeInstance> mShapeInstance;
         JPH::Ref<JPH::Shape> mBasePhysicsShape;
-        std::map<int, osg::NodePath> mRecIndexToNodePath;
         bool mSolid;
         osg::Vec3f mScale;
         osg::Vec3f mPosition;
@@ -66,7 +80,7 @@ namespace MWPhysics
         bool mTransformUpdatePending = false;
         mutable std::mutex mPositionMutex;
         PhysicsTaskScheduler* mTaskScheduler;
-        char mCollidedWith;
+        std::atomic<ScriptedCollisionState> mScriptedCollisions{ ScriptedCollisionState{} };
     };
 }
 

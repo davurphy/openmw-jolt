@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018, 2020-2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -85,7 +88,7 @@ void ESM4::Creature::load(ESM4::Reader& reader)
                     reader.get(mAIData); // 12 bytes
                 break;
             case ESM::fourCC("ACBS"):
-                // if (esmVer == ESM::VER_094 || esmVer == ESM::VER_170 || mIsFONV)
+                // if (format == ESM::GameFormat::FO3 || format == ESM::GameFormat::FNV)
                 if (subHdr.dataSize == 24)
                     reader.get(mBaseConfig);
                 else
@@ -154,7 +157,7 @@ void ESM4::Creature::load(ESM4::Reader& reader)
             case ESM::fourCC("TPLT"):
                 reader.getFormId(mBaseTemplate);
                 break; // FO3
-            case ESM::fourCC("PNAM"): // FO3/FONV/TES5
+            case ESM::fourCC("PNAM"): // FO3/FNV/TES5
                 reader.getFormId(mBodyParts.emplace_back());
                 break;
             case ESM::fourCC("MODT"):

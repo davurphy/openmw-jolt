@@ -4,9 +4,11 @@
 
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/lua/luastate.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
 #include <components/settings/values.hpp>
 
+#include "apps/openmw/mwbase/dialoguemanager.hpp"
 #include "apps/openmw/mwbase/environment.hpp"
 #include "apps/openmw/mwbase/mechanicsmanager.hpp"
 #include "apps/openmw/mwbase/windowmanager.hpp"
@@ -261,7 +263,7 @@ namespace MWLua
             if (it == store.end())
                 return sol::nil;
             MWBase::Environment::get().getWorldModel()->registerPtr(*it);
-            if (dynamic_cast<const GObject*>(&o))
+            if (o.isGObject())
                 return sol::make_object(thisState, GObject(*it));
             else
                 return sol::make_object(thisState, LObject(*it));
@@ -327,7 +329,7 @@ namespace MWLua
                 if (it == store.end())
                     continue;
                 MWBase::Environment::get().getWorldModel()->registerPtr(*it);
-                if (dynamic_cast<const GObject*>(&o))
+                if (o.isGObject())
                     equipment[slot] = sol::make_object(thisState, GObject(*it));
                 else
                     equipment[slot] = sol::make_object(thisState, LObject(*it));
@@ -343,7 +345,7 @@ namespace MWLua
             if (it == store.end())
                 return sol::nil;
             MWBase::Environment::get().getWorldModel()->registerPtr(*it);
-            if (dynamic_cast<const GObject*>(&o))
+            if (o.isGObject())
                 return sol::make_object(thisState, GObject(*it));
             else
                 return sol::make_object(thisState, LObject(*it));
@@ -382,7 +384,7 @@ namespace MWLua
                 = MWBase::Environment::get().getWorld()->getPathfindingAgentBounds(o.ptr());
             sol::table result(thisState, sol::create);
             result["shapeType"] = agentBounds.mShapeType;
-            result["halfExtents"] = agentBounds.mHalfExtents;
+            result["halfExtents"] = Misc::Convert::toGlm(agentBounds.mHalfExtents);
             return result;
         };
         actor["isInActorsProcessingRange"] = [](const Object& o) {
@@ -432,7 +434,7 @@ namespace MWLua
         actor["setBarterGold"] = [context](const Object& object, int gold) {
             if (gold < 0)
                 throw std::runtime_error("Barter gold must be positive");
-            if (dynamic_cast<const GObject*>(&object) == nullptr && dynamic_cast<const SelfObject*>(&object) == nullptr)
+            if (!object.isGObject() && !object.isSelfObject())
                 throw std::runtime_error("Can only be used in global scripts or in local scripts on self.");
             context.mLuaManager->addAction(
                 [obj = Object(object), gold] {
@@ -483,6 +485,46 @@ namespace MWLua
                     self.ptr().getClass().onHit(self.ptr(), damages, weaponId, attackerPtr, successful, sourceType);
                 },
                 "HitAction");
+        };
+
+        actor["_voiceHit"] = [context](const SelfObject& self) {
+            context.mLuaManager->addAction(
+                [self = Object(self)] {
+                    MWBase::Environment::get().getDialogueManager()->say(self.ptr(), ESM::RefId::stringRefId("hit"));
+                },
+                "VoiceHitAction");
+        };
+
+        actor["setKnockedDown"] = [context](const Object& object, bool value) {
+            if (!object.isGObject() && !object.isSelfObject())
+                throw std::runtime_error("Can only be used in global scripts or in local scripts on self.");
+            context.mLuaManager->addAction(
+                [obj = Object(object), value] {
+                    const MWWorld::Ptr ptr = obj.ptr();
+                    ptr.getClass().getCreatureStats(ptr).setKnockedDown(value);
+                },
+                "SetKnockedDownAction");
+        };
+
+        actor["getKnockedDown"] = [](const Object& object) {
+            const MWWorld::Ptr ptr = object.ptr();
+            return ptr.getClass().getCreatureStats(ptr).getKnockedDown();
+        };
+
+        actor["setHitRecovery"] = [context](const Object& object, bool value) {
+            if (!object.isGObject() && !object.isSelfObject())
+                throw std::runtime_error("Can only be used in global scripts or in local scripts on self.");
+            context.mLuaManager->addAction(
+                [obj = Object(object), value] {
+                    const MWWorld::Ptr ptr = obj.ptr();
+                    ptr.getClass().getCreatureStats(ptr).setHitRecovery(value);
+                },
+                "SetHitRecoveryAction");
+        };
+
+        actor["getHitRecovery"] = [](const Object& object) {
+            const MWWorld::Ptr ptr = object.ptr();
+            return ptr.getClass().getCreatureStats(ptr).getHitRecovery();
         };
 
         addActorStatsBindings(actor, context);

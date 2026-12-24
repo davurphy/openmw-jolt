@@ -11,6 +11,8 @@
 
 #include <exception>
 
+#include <osgUtil/RenderBin>
+
 #include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/doc/documentmanager.hpp>
 #include <apps/opencs/view/doc/adjusterwidget.hpp>
@@ -38,6 +40,15 @@
 
 #include "view/doc/viewmanager.hpp"
 
+namespace
+{
+    class SkipDistortionCallback : public osgUtil::RenderBin::DrawCallback
+    {
+    public:
+        void drawImplementation(osgUtil::RenderBin*, osg::RenderInfo&, osgUtil::RenderLeaf*&) override {}
+    };
+}
+
 CS::Editor::Editor(int argc, char** argv)
     : mConfigVariables(readConfiguration())
     , mSettingsState(mCfgMgr)
@@ -57,6 +68,10 @@ CS::Editor::Editor(int argc, char** argv)
         mFileToLoad = argv[1];
         mDataDirs = config.first;
     }
+
+    osg::ref_ptr<osgUtil::RenderBin> distortionRenderBin = new osgUtil::RenderBin(osgUtil::RenderBin::TRAVERSAL_ORDER);
+    distortionRenderBin->setDrawCallback(new SkipDistortionCallback);
+    osgUtil::RenderBin::addRenderBinPrototype("Distortion", distortionRenderBin);
 
     NifOsg::Loader::setShowMarkers(true);
 
@@ -127,6 +142,11 @@ boost::program_options::variables_map CS::Editor::readConfiguration()
             ->multitoken()
             ->composing(),
         "fallback values");
+    addOption("content",
+        boost::program_options::value<std::vector<std::string>>()
+            ->default_value(std::vector<std::string>(), "")
+            ->multitoken()
+            ->composing());
     Files::ConfigurationManager::addCommonOptions(desc);
 
     boost::program_options::notify(variables);
@@ -187,12 +207,21 @@ std::pair<Files::PathContainer, std::vector<std::string>> CS::Editor::readConfig
         QApplication::exit(1);
     }
 
-    dataDirs.insert(dataDirs.end(), dataLocal.begin(), dataLocal.end());
+    if (!dataLocal.empty())
+        dataDirs.insert(dataDirs.begin(), dataLocal.begin(), dataLocal.end());
 
     dataDirs.insert(dataDirs.begin(), mResources / "vfs");
 
-    // iterate the data directories and add them to the file dialog for loading
     mFileDialog.addFiles(dataDirs);
+
+    if (!variables["content"].empty())
+    {
+        QStringList contentOrder;
+        for (const auto& c : variables["content"].as<std::vector<std::string>>())
+            contentOrder.append(QString::fromStdString(c));
+
+        mFileDialog.setContentList(contentOrder, true);
+    }
 
     return std::make_pair(dataDirs, variables["fallback-archive"].as<std::vector<std::string>>());
 }

@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2019, 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -31,6 +34,7 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/path.hpp>
 
 namespace ESM4
 {
@@ -44,7 +48,7 @@ namespace ESM4
 
         std::string mEditorId;
         std::string mFullName;
-        std::string mModel;
+        ESM::Path mModel;
 
         std::int8_t mData;
         ESM::FormId mLoopingSound;

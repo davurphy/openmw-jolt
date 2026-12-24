@@ -184,13 +184,13 @@ namespace MWLua
         {
             if (transform.is<LuaUtil::TransformQ>())
             {
-                const osg::Quat& q = transform.as<LuaUtil::TransformQ>().mQ;
-                return isActor ? Misc::toEulerAnglesXZ(q) : Misc::toEulerAnglesZYX(q);
+                const glm::quat& q = transform.as<LuaUtil::TransformQ>().mQ;
+                return Misc::Convert::toOsg(isActor ? Misc::toEulerAnglesXZ(q) : Misc::toEulerAnglesZYX(q));
             }
             else
             {
-                const osg::Matrixf& m = LuaUtil::cast<LuaUtil::TransformM>(transform).mM;
-                return isActor ? Misc::toEulerAnglesXZ(m) : Misc::toEulerAnglesZYX(m);
+                const glm::mat4& m = LuaUtil::cast<LuaUtil::TransformM>(transform).mM;
+                return Misc::Convert::toOsg(isActor ? Misc::toEulerAnglesXZ(m) : Misc::toEulerAnglesZYX(m));
             }
         }
 
@@ -218,7 +218,7 @@ namespace MWLua
                     return owner.serializeText();
             };
             auto setOwnerRecordId = [](const OwnerT& o, sol::optional<std::string_view> ownerId) {
-                if (std::is_same_v<ObjectT, LObject> && !dynamic_cast<const SelfObject*>(&o.mObj))
+                if (std::is_same_v<ObjectT, LObject> && !(o.mObj.isSelfObject()))
                     throw std::runtime_error("Local scripts can set an owner only on self");
                 const MWWorld::Ptr& ptr = o.mObj.ptr();
 
@@ -244,7 +244,7 @@ namespace MWLua
             };
             auto setOwnerFactionId = [](const OwnerT& o, sol::optional<std::string> ownerId) {
                 ESM::RefId ownerFac;
-                if (std::is_same_v<ObjectT, LObject> && !dynamic_cast<const SelfObject*>(&o.mObj))
+                if (std::is_same_v<ObjectT, LObject> && !(o.mObj.isSelfObject()))
                     throw std::runtime_error("Local scripts can set an owner faction only on self");
                 if (!ownerId)
                 {
@@ -266,7 +266,7 @@ namespace MWLua
                 return LuaUtil::toLuaIndex(rank);
             };
             auto setOwnerFactionRank = [](const OwnerT& o, sol::optional<int64_t> factionRank) {
-                if (std::is_same_v<ObjectT, LObject> && !dynamic_cast<const SelfObject*>(&o.mObj))
+                if (std::is_same_v<ObjectT, LObject> && !(o.mObj.isSelfObject()))
                     throw std::runtime_error("Local scripts can set an owner faction rank only on self");
                 int64_t rank = std::max<int64_t>(0, LuaUtil::fromLuaIndex(factionRank.value_or(0)));
                 o.mObj.ptr().getCellRef().setFactionRank(static_cast<int>(rank));
@@ -312,23 +312,36 @@ namespace MWLua
                 else
                     return sol::nullopt;
             });
-            objectT["position"] = sol::readonly_property(
-                [](const ObjectT& o) -> osg::Vec3f { return o.ptr().getRefData().getPosition().asVec3(); });
+            objectT["position"] = sol::readonly_property([](const ObjectT& o) -> glm::vec3 {
+                return Misc::Convert::toGlm(o.ptr().getRefData().getPosition().asVec3());
+            });
             objectT["scale"]
                 = sol::readonly_property([](const ObjectT& o) -> float { return o.ptr().getCellRef().getScale(); });
             objectT["rotation"] = sol::readonly_property([](const ObjectT& o) -> LuaUtil::TransformQ {
-                return { toQuat(o.ptr().getRefData().getPosition(), o.ptr().getClass().isActor()) };
+                return { Misc::Convert::toGlm(
+                    toQuat(o.ptr().getRefData().getPosition(), o.ptr().getClass().isActor())) };
             });
-            objectT["startingPosition"] = sol::readonly_property(
-                [](const ObjectT& o) -> osg::Vec3f { return o.ptr().getCellRef().getPosition().asVec3(); });
+            objectT["startingCell"] = sol::readonly_property([](const ObjectT& o) -> sol::optional<Cell<ObjectT>> {
+                const MWWorld::Ptr& ptr = o.ptr();
+                MWWorld::WorldModel* wm = MWBase::Environment::get().getWorldModel();
+                if (ptr.isInCell() && ptr.getCell() != &wm->getDraftCell())
+                    return Cell<ObjectT>{ ptr.getCell()->getOriginCell(ptr) };
+                return sol::nullopt;
+            });
+            objectT["startingPosition"] = sol::readonly_property([](const ObjectT& o) -> glm::vec3 {
+                return Misc::Convert::toGlm(o.ptr().getCellRef().getPosition().asVec3());
+            });
             objectT["startingRotation"] = sol::readonly_property([](const ObjectT& o) -> LuaUtil::TransformQ {
-                return { toQuat(o.ptr().getCellRef().getPosition(), o.ptr().getClass().isActor()) };
+                return { Misc::Convert::toGlm(
+                    toQuat(o.ptr().getCellRef().getPosition(), o.ptr().getClass().isActor())) };
             });
             objectT["getBoundingBox"] = [](const ObjectT& o) {
                 MWRender::RenderingManager* renderingManager
                     = MWBase::Environment::get().getWorld()->getRenderingManager();
                 osg::BoundingBox bb = renderingManager->getCullSafeBoundingBox(o.ptr());
-                return LuaUtil::Box{ bb.center(), bb._max - bb.center() };
+                const glm::vec3 center = Misc::Convert::toGlm(bb.center());
+                const glm::vec3 halfSize = Misc::Convert::toGlm(bb._max) - center;
+                return LuaUtil::Box{ center, halfSize };
             };
 
             objectT["type"] = sol::readonly_property(
@@ -354,6 +367,12 @@ namespace MWLua
 
                 MWBase::Environment::get().getLuaManager()->objectActivated(objPtr, actorPtr);
             };
+
+            auto getSaveState = [](const ObjectT& o) { return o.ptr().getRefData().hasChanged(); };
+            objectT["saveState"] = sol::readonly_property(getSaveState);
+            if constexpr (std::is_same_v<ObjectT, GObject>)
+                objectT["setSaveState"]
+                    = [](const GObject& object, bool save) { object.ptr().getRefData().setChanged(save); };
 
             auto isEnabled = [](const ObjectT& o) { return o.ptr().getRefData().isEnabled(); };
             auto setEnabled = [context](const GObject& object, bool enable) {
@@ -501,7 +520,8 @@ namespace MWLua
                     });
                 };
                 objectT["teleport"] = [removeFn, context](const GObject& object, const sol::object& cellOrName,
-                                          const osg::Vec3f& pos, const sol::object& options) {
+                                          const glm::vec3& posIn, const sol::object& options) {
+                    const osg::Vec3f pos = Misc::Convert::toOsg(posIn);
                     MWWorld::CellStore* cell = findCell(cellOrName, pos);
                     MWWorld::Ptr ptr = object.ptr();
                     int count = ptr.getCellRef().getCount();
@@ -523,7 +543,8 @@ namespace MWLua
                     {
                         DelayedRemovalFn delayedRemovalFn = *removeFn(ptr, count);
                         context.mLuaManager->addAction(
-                            [object, cell, pos, rot, count, delayedRemovalFn, placeOnGround] {
+                            [object, cell, pos, rot, count, delayedRemovalFn = std::move(delayedRemovalFn),
+                                placeOnGround] {
                                 MWWorld::Ptr oldPtr = object.ptr();
                                 oldPtr.getCellRef().setCount(count);
                                 MWWorld::Ptr newPtr = oldPtr.getClass().moveToCell(oldPtr, *cell);

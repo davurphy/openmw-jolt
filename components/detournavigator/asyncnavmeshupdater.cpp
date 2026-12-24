@@ -11,12 +11,15 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/strings/conversion.hpp>
 #include <components/misc/thread.hpp>
+#include <components/sqlite3/error.hpp>
 
 #include <DetourNavMesh.h>
 
 #include <osg/io_utils>
 
 #include <boost/geometry.hpp>
+
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <format>
@@ -34,7 +37,7 @@ namespace DetourNavigator
             return std::abs(lhs.x() - rhs.x()) + std::abs(lhs.y() - rhs.y());
         }
 
-        bool isAbsentTileTooClose(const TilePosition& position, int distance,
+        std::size_t countAbsentTilesCloserThan(const TilePosition& position, int distance,
             const std::set<std::tuple<AgentBounds, TilePosition>>& pushedTiles,
             const std::set<std::tuple<AgentBounds, TilePosition>>& presentTiles,
             const Misc::ScopeGuarded<std::set<std::tuple<AgentBounds, TilePosition>>>& processingTiles)
@@ -43,12 +46,12 @@ namespace DetourNavigator
                 return presentTiles.find(v) == presentTiles.end()
                     && getManhattanDistance(position, std::get<1>(v)) < distance;
             };
-            if (std::any_of(pushedTiles.begin(), pushedTiles.end(), isAbsentAndCloserThan))
-                return true;
-            if (const auto locked = processingTiles.lockConst();
-                std::any_of(locked->begin(), locked->end(), isAbsentAndCloserThan))
-                return true;
-            return false;
+            const auto isAbsentCloserThanAndNotPushed = [&](const std::tuple<AgentBounds, TilePosition>& v) {
+                return isAbsentAndCloserThan(v) && !pushedTiles.contains(v);
+            };
+            const auto pushed = std::ranges::count_if(pushedTiles, isAbsentAndCloserThan);
+            const auto locked = processingTiles.lockConst();
+            return static_cast<std::size_t>(pushed + std::ranges::count_if(*locked, isAbsentCloserThanAndNotPushed));
         }
 
         auto getAgentAndTile(const Job& job) noexcept
@@ -332,6 +335,7 @@ namespace DetourNavigator
                                   << " changeType=" << it->mChangeType;
 
                 mWaiting.push(it);
+                ++mPostedCount;
             }
         }
 
@@ -378,46 +382,37 @@ namespace DetourNavigator
         const int maxDistanceToPlayer = mSettings.get().mWaitUntilMinDistanceToPlayer;
         if (maxDistanceToPlayer <= 0)
             return;
-        const std::size_t initialJobsLeft = getTotalJobs();
-        std::size_t maxProgress = initialJobsLeft;
-        std::size_t prevJobsLeft = initialJobsLeft;
-        std::size_t jobsDone = 0;
-        std::size_t jobsLeft = 0;
         const TilePosition playerPosition = *mPlayerTile.lockConst();
+        std::size_t tilesLeft = 0;
         const auto isDone = [&] {
-            jobsLeft = mJobs.size();
-            if (jobsLeft == 0)
+            if (mJobs.empty())
                 return true;
-            return !isAbsentTileTooClose(playerPosition, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles);
+            tilesLeft = countAbsentTilesCloserThan(
+                playerPosition, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles);
+            return tilesLeft == 0;
         };
         std::unique_lock<std::mutex> lock(mMutex);
-        if (!isAbsentTileTooClose(playerPosition, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles)
-            || mJobs.empty())
+        if (isDone())
             return;
+        std::size_t prevTilesLeft = tilesLeft;
         const Loading::ScopedLoad load(listener);
         if (listener != nullptr)
         {
             listener->setLabel("#{OMWEngine:BuildingNavigationMesh}");
-            listener->setProgressRange(maxProgress);
+            listener->setProgressRange(tilesLeft);
         }
-        while (!mDone.wait_for(lock, std::chrono::milliseconds(20), isDone))
+        while (true)
         {
-            if (listener == nullptr)
+            mDone.wait_for(lock, std::chrono::milliseconds(20));
+            if (isDone())
+                break;
+            if (listener == nullptr || prevTilesLeft <= tilesLeft)
                 continue;
-            if (maxProgress < jobsLeft)
-            {
-                maxProgress = jobsLeft;
-                listener->setProgressRange(maxProgress);
-                listener->setProgress(jobsDone);
-            }
-            else if (jobsLeft < prevJobsLeft)
-            {
-                const std::size_t newJobsDone = prevJobsLeft - jobsLeft;
-                jobsDone += newJobsDone;
-                prevJobsLeft = jobsLeft;
-                listener->increaseProgress(newJobsDone);
-            }
+            listener->increaseProgress(prevTilesLeft - tilesLeft);
+            prevTilesLeft = tilesLeft;
         }
+        if (listener != nullptr)
+            listener->increaseProgress(prevTilesLeft);
     }
 
     void AsyncNavMeshUpdater::waitUntilAllJobsDone()
@@ -443,6 +438,7 @@ namespace DetourNavigator
             result.mDb = mDbWorker->getStats();
         result.mCache = mNavMeshTilesCache.getStats();
         result.mDbGetTileHits = mDbGetTileHits.load(std::memory_order_relaxed);
+        result.mPosted = mPostedCount.load(std::memory_order_relaxed);
         return result;
     }
 
@@ -531,6 +527,16 @@ namespace DetourNavigator
         return JobStatus::Done;
     }
 
+    JobStatus AsyncNavMeshUpdater::markAsEmpty(const Job& job, GuardedNavMeshCacheItem& navMeshCacheItem)
+    {
+        {
+            const std::scoped_lock lock(mMutex);
+            mPresentTiles.erase(getAgentAndTile(job));
+        }
+        navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
+        return JobStatus::Done;
+    }
+
     JobStatus AsyncNavMeshUpdater::processInitialJob(Job& job, GuardedNavMeshCacheItem& navMeshCacheItem)
     {
         Log(Debug::Debug) << "Processing initial job " << job.mId;
@@ -540,15 +546,13 @@ namespace DetourNavigator
         if (recastMesh == nullptr)
         {
             Log(Debug::Debug) << "Null recast mesh for job " << job.mId;
-            navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
-            return JobStatus::Done;
+            return markAsEmpty(job, navMeshCacheItem);
         }
 
         if (isEmpty(*recastMesh))
         {
             Log(Debug::Debug) << "Empty bounds for job " << job.mId;
-            navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
-            return JobStatus::Done;
+            return markAsEmpty(job, navMeshCacheItem);
         }
 
         try
@@ -583,8 +587,7 @@ namespace DetourNavigator
             if (preparedNavMeshData == nullptr)
             {
                 Log(Debug::Debug) << "Null navmesh data for job " << job.mId;
-                navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
-                return JobStatus::Done;
+                return markAsEmpty(job, navMeshCacheItem);
             }
 
             if (job.mChangeType == ChangeType::update)
@@ -637,8 +640,7 @@ namespace DetourNavigator
         if (preparedNavMeshData == nullptr)
         {
             Log(Debug::Debug) << "Null navmesh data for job " << job.mId;
-            navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
-            return JobStatus::Done;
+            return markAsEmpty(job, navMeshCacheItem);
         }
 
         auto cachedNavMeshData = mNavMeshTilesCache.set(
@@ -760,12 +762,6 @@ namespace DetourNavigator
                           << changedTile << ")";
         if (locked->empty())
             mProcessed.notify_all();
-    }
-
-    std::size_t AsyncNavMeshUpdater::getTotalJobs() const
-    {
-        const std::scoped_lock lock(mMutex);
-        return mJobs.size();
     }
 
     void AsyncNavMeshUpdater::cleanupLastUpdates() noexcept
@@ -918,24 +914,26 @@ namespace DetourNavigator
             {
                 f(job);
             }
-            catch (const std::exception& e)
+            catch (const Sqlite3::Error& e)
             {
                 Log(Debug::Error) << "DbWorker exception while processing job " << job->mId << ": " << e.what();
                 if (mWriteToDb)
                 {
                     const std::string_view message(e.what());
-                    if (message.find("database or disk is full") != std::string_view::npos)
+                    if (e.getPrimaryCode() == SQLITE_FULL)
                     {
                         mWriteToDb = false;
                         Log(Debug::Warning)
                             << "Writes to navmeshdb are disabled because file size limit is reached or disk is full";
                     }
-                    else if (message.find("database is locked") != std::string_view::npos)
+                    else if (e.getPrimaryCode() == SQLITE_BUSY)
                     {
                         mWriteToDb = false;
                         Log(Debug::Warning)
                             << "Writes to navmeshdb are disabled to avoid concurrent writes from multiple processes";
                     }
+                    // The error code can't tell a duplicate tiles.tile_id from a duplicate shapes.shape_id,
+                    // so check the message
                     else if (message.find("UNIQUE constraint failed: tiles.tile_id") != std::string_view::npos)
                     {
                         Log(Debug::Warning) << "Found duplicate navmeshdb tile_id, please report the "
@@ -954,6 +952,10 @@ namespace DetourNavigator
                         }
                     }
                 }
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "DbWorker exception while processing job " << job->mId << ": " << e.what();
             }
         };
 

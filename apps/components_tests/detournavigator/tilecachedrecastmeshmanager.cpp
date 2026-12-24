@@ -2,11 +2,10 @@
 #include <components/detournavigator/debug.hpp>
 #include <components/detournavigator/settingsutils.hpp>
 #include <components/detournavigator/tilecachedrecastmeshmanager.hpp>
+#include <memory>
 
 #include <Jolt/Jolt.h>
-#include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 
 #include <osg/io_utils>
 
@@ -22,10 +21,10 @@ namespace
     {
         RecastSettings mSettings;
         const ObjectTransform mObjectTransform{ ESM::Position{ { 0, 0, 0 }, { 0, 0, 0 } }, 0.0f };
-        const osg::ref_ptr<const Resource::PhysicsShape> mShape = new Resource::PhysicsShape;
-        const osg::ref_ptr<const Resource::PhysicsShapeInstance> mInstance = new Resource::PhysicsShapeInstance(mShape);
+        const std::shared_ptr<const Resource::PhysicsShape> mShape = std::make_shared<Resource::PhysicsShape>();
+        const std::shared_ptr<const Resource::PhysicsShapeInstance> mInstance
+            = std::make_shared<Resource::PhysicsShapeInstance>(mShape);
         const ESM::RefId mWorldspace = ESM::RefId::stringRefId("worldspace");
-        const ESM::RefId mOtherWorldspace = ESM::RefId::stringRefId("other");
 
         DetourNavigatorTileCachedRecastMeshManagerTest()
         {
@@ -98,8 +97,7 @@ namespace
     {
         TileCachedRecastMeshManager manager(mSettings);
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform
-            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
         const TilesPositionsRange range{
             .mBegin = TilePosition(-1, -1),
@@ -115,6 +113,46 @@ namespace
                 std::pair(TilePosition(-1, 0), ChangeType::add), std::pair(TilePosition(0, -1), ChangeType::update),
                 std::pair(TilePosition(0, 0), ChangeType::update), std::pair(TilePosition(1, -1), ChangeType::remove),
                 std::pair(TilePosition(1, 0), ChangeType::remove)));
+    }
+
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, object_removals_report_types)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        const JPH::BoxShape boxShape1(JPH::Vec3(20, 20, 100));
+        const JPH::BoxShape boxShape2(JPH::Vec3(20, 20, 100));
+        const CollisionShape shape1(mInstance, boxShape1, mObjectTransform);
+        const CollisionShape shape2(mInstance, boxShape2, mObjectTransform);
+        const TilesPositionsRange range{
+            .mBegin = TilePosition(0, 0),
+            .mEnd = TilePosition(1, 1),
+        };
+        manager.setRange(range, nullptr);
+        manager.addWater(osg::Vec2i(0, 0), std::numeric_limits<int>::max(), 0.0f, nullptr);
+        manager.addObject(ObjectId(&boxShape1), shape1, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr);
+        manager.addObject(ObjectId(&boxShape2), shape2, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr), ElementsAre(std::pair(TilePosition(0, 0), ChangeType::add)));
+        manager.removeObject(ObjectId(&boxShape1), nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr), ElementsAre(std::pair(TilePosition(0, 0), ChangeType::update)));
+        manager.removeObject(ObjectId(&boxShape2), nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr), ElementsAre(std::pair(TilePosition(0, 0), ChangeType::remove)));
+    }
+
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, pending_remove_reports_add)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        const JPH::BoxShape boxShape1(JPH::Vec3(20, 20, 100));
+        const JPH::BoxShape boxShape2(JPH::Vec3(20, 20, 100));
+        const CollisionShape shape1(mInstance, boxShape1, mObjectTransform);
+        const CollisionShape shape2(mInstance, boxShape2, mObjectTransform);
+        const TilesPositionsRange range{
+            .mBegin = TilePosition(0, 0),
+            .mEnd = TilePosition(1, 1),
+        };
+        manager.setRange(range, nullptr);
+        manager.addObject(ObjectId(&boxShape1), shape1, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr);
+        manager.addObject(ObjectId(&boxShape2), shape2, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr);
+        manager.removeObject(ObjectId(&boxShape1), nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr), ElementsAre(std::pair(TilePosition(0, 0), ChangeType::add)));
     }
 
     TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest,
@@ -183,8 +221,7 @@ namespace
         manager.setWorldspace(mWorldspace, nullptr);
 
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform
-            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
 
         manager.addObject(ObjectId(&boxShape), shape, transform, AreaType::AreaType_ground, nullptr);
@@ -207,8 +244,7 @@ namespace
         manager.setWorldspace(mWorldspace, nullptr);
 
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform
-            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
 
         manager.addObject(ObjectId(&boxShape), shape, transform, AreaType::AreaType_ground, nullptr);
@@ -285,8 +321,7 @@ namespace
     {
         TileCachedRecastMeshManager manager(mSettings);
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform
-            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
         manager.addObject(ObjectId(&boxShape), shape, transform, AreaType::AreaType_ground, nullptr);
         const auto beforeUpdateRevision = manager.getRevision();
@@ -392,6 +427,26 @@ namespace
             EXPECT_EQ(v, ChangeType::remove) << k;
     }
 
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, water_removal_reports_types)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
+        const CollisionShape shape(mInstance, boxShape, mObjectTransform);
+        manager.addObject(ObjectId(&boxShape), shape, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr);
+        const osg::Vec2i cellPosition(0, 0);
+        const int cellSize = 8192;
+        manager.addWater(cellPosition, cellSize, 0.0f, nullptr);
+        manager.takeChangedTiles(nullptr);
+        manager.removeWater(cellPosition, nullptr);
+        const auto changedTiles = manager.takeChangedTiles(nullptr);
+        EXPECT_EQ(changedTiles.size(), 169);
+        for (const auto& [k, v] : changedTiles)
+        {
+            const bool hasObject = -1 <= k.x() && k.x() <= 0 && -1 <= k.y() && k.y() <= 0;
+            EXPECT_EQ(v, hasObject ? ChangeType::update : ChangeType::remove) << k;
+        }
+    }
+
     TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, remove_water_for_existing_cell_should_remove_empty_tiles)
     {
         TileCachedRecastMeshManager manager(mSettings);
@@ -444,17 +499,25 @@ namespace
     {
         TileCachedRecastMeshManager manager(mSettings);
         manager.setWorldspace(mWorldspace, nullptr);
+        const TilesPositionsRange range{
+            .mBegin = TilePosition(0, 0),
+            .mEnd = TilePosition(1, 1),
+        };
+        manager.setRange(range, nullptr);
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
         const CollisionShape shape(nullptr, boxShape, mObjectTransform);
         ASSERT_TRUE(manager.addObject(
             ObjectId(&boxShape), shape, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr));
-        manager.setWorldspace(mOtherWorldspace, nullptr);
-        for (int x = -1; x < 1; ++x)
-            for (int y = -1; y < 1; ++y)
-                ASSERT_EQ(manager.getMesh(mOtherWorldspace, TilePosition(x, y)), nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr), ElementsAre(std::pair(TilePosition(0, 0), ChangeType::add)));
+        const ESM::RefId otherWorldspace(ESM::FormId::fromUint32(0x1));
+        manager.setWorldspace(otherWorldspace, nullptr);
+        ASSERT_EQ(manager.getMesh(otherWorldspace, TilePosition(0, 0)), nullptr);
+        ASSERT_TRUE(manager.addObject(
+            ObjectId(&boxShape), shape, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr));
+        EXPECT_THAT(manager.takeChangedTiles(nullptr), ElementsAre(std::pair(TilePosition(0, 0), ChangeType::add)));
     }
 
-    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, set_bounds_should_add_changed_tiles)
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, set_range_should_add_changed_tiles)
     {
         TileCachedRecastMeshManager manager(mSettings);
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
@@ -474,5 +537,110 @@ namespace
         EXPECT_THAT(manager.takeChangedTiles(nullptr),
             ElementsAre(
                 std::pair(TilePosition(-1, -1), ChangeType::add), std::pair(TilePosition(0, 0), ChangeType::remove)));
+    }
+
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, set_range_should_remove_cached_recast_meshes_outside_range)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+
+        manager.setWorldspace(mWorldspace, nullptr);
+
+        const JPH::BoxShape boxShape(JPH::Vec3(100, 100, 20));
+        const CollisionShape shape(mInstance, boxShape, mObjectTransform);
+        const TilesPositionsRange range1{
+            .mBegin = TilePosition(0, 0),
+            .mEnd = TilePosition(1, 1),
+        };
+        manager.setRange(range1, nullptr);
+        manager.addObject(ObjectId(&boxShape), shape, osg::Matrixd::identity(), AreaType::AreaType_ground, nullptr);
+
+        const TilePosition tilePosition(0, 0);
+
+        ASSERT_EQ(manager.getCachedMesh(mWorldspace, tilePosition), nullptr);
+        ASSERT_NE(manager.getMesh(mWorldspace, tilePosition), nullptr);
+        ASSERT_NE(manager.getCachedMesh(mWorldspace, tilePosition), nullptr);
+
+        const TilesPositionsRange range2{
+            .mBegin = TilePosition(-1, -1),
+            .mEnd = TilePosition(0, 0),
+        };
+        manager.takeChangedTiles(nullptr);
+        manager.setRange(range2, nullptr);
+
+        ASSERT_EQ(manager.getCachedMesh(mWorldspace, tilePosition), nullptr);
+    }
+
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, add_heightfield_plane_should_add_tiles)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        manager.setWorldspace(mWorldspace, nullptr);
+        const osg::Vec2i cellPosition(1, 2);
+        const int cellSize = 32;
+        const HeightfieldPlane plane{
+            .mHeight = 1000,
+        };
+        manager.addHeightfield(cellPosition, cellSize, plane, nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr),
+            ElementsAre( //
+                std::pair(TilePosition(-1, -1), ChangeType::add), //
+                std::pair(TilePosition(-1, 0), ChangeType::add), //
+                std::pair(TilePosition(0, -1), ChangeType::add), //
+                std::pair(TilePosition(0, 0), ChangeType::add) //
+                ));
+        for (int x = -1; x < 1; ++x)
+            for (int y = -1; y < 1; ++y)
+                EXPECT_NE(manager.getMesh(mWorldspace, TilePosition(x, y)), nullptr) << x << " " << y;
+    }
+
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, add_heightfield_surface_should_add_tiles)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        manager.setWorldspace(mWorldspace, nullptr);
+        const osg::Vec2i cellPosition(1, 2);
+        const int cellSize = 32;
+        const std::array<float, 25> heights{ {
+            1000, 1100, 1200, 1300, 1400, // 0
+            1100, 1200, 1300, 1400, 1600, // 1
+            1200, 1300, 1400, 1500, 1500, // 2
+            1400, 1500, 1600, 1700, 1800, // 3
+            1600, 1700, 1800, 1900, 2000, // 4
+        } };
+        const HeightfieldSurface surface{
+            .mHeights = heights.data(),
+            .mSize = 5,
+            .mMinHeight = 1000,
+            .mMaxHeight = 2000,
+        };
+        manager.addHeightfield(cellPosition, cellSize, surface, nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr),
+            ElementsAre( //
+                std::pair(TilePosition(-1, -1), ChangeType::add), //
+                std::pair(TilePosition(-1, 0), ChangeType::add), //
+                std::pair(TilePosition(0, -1), ChangeType::add), //
+                std::pair(TilePosition(0, 0), ChangeType::add) //
+                ));
+        for (int x = -1; x < 1; ++x)
+            for (int y = -1; y < 1; ++y)
+                EXPECT_NE(manager.getMesh(mWorldspace, TilePosition(x, y)), nullptr) << x << " " << y;
+    }
+
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, add_water_should_add_tiles)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        manager.setWorldspace(mWorldspace, nullptr);
+        const osg::Vec2i cellPosition(1, 2);
+        const int cellSize = 32;
+        const float level = 1000;
+        manager.addWater(cellPosition, cellSize, level, nullptr);
+        EXPECT_THAT(manager.takeChangedTiles(nullptr),
+            ElementsAre( //
+                std::pair(TilePosition(-1, -1), ChangeType::add), //
+                std::pair(TilePosition(-1, 0), ChangeType::add), //
+                std::pair(TilePosition(0, -1), ChangeType::add), //
+                std::pair(TilePosition(0, 0), ChangeType::add) //
+                ));
+        for (int x = -1; x < 1; ++x)
+            for (int y = -1; y < 1; ++y)
+                EXPECT_NE(manager.getMesh(mWorldspace, TilePosition(x, y)), nullptr) << x << " " << y;
     }
 }

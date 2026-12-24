@@ -4,6 +4,7 @@
 #include "areatype.hpp"
 #include "objecttransform.hpp"
 #include "version.hpp"
+#include <memory>
 
 #include <components/resource/physicsshape.hpp>
 
@@ -121,7 +122,7 @@ namespace DetourNavigator
 
     struct MeshSource
     {
-        osg::ref_ptr<const Resource::PhysicsShape> mShape;
+        std::shared_ptr<const Resource::PhysicsShape> mShape;
         ObjectTransform mObjectTransform;
         AreaType mAreaType;
     };

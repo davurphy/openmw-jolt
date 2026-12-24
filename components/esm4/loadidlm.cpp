@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2019, 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -35,8 +38,7 @@ void ESM4::IdleMarker::load(ESM4::Reader& reader)
 {
     mId = reader.getFormIdFromHeader();
     mFlags = reader.hdr().record.flags;
-
-    std::uint32_t esmVer = reader.esmVersion();
+    mGameFormat = reader.gameFormat();
 
     while (reader.getSubRecordHeader())
     {
@@ -63,8 +65,7 @@ void ESM4::IdleMarker::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("IDLA"):
             {
-                bool isFONV = esmVer == ESM::VER_132 || esmVer == ESM::VER_133 || esmVer == ESM::VER_134;
-                if (esmVer == ESM::VER_094 || isFONV) // FO3? 4 or 8 bytes
+                if (mGameFormat == ESM::GameFormat::FO3 || mGameFormat == ESM::GameFormat::FNV) // 4 or 8 bytes
                 {
                     reader.skipSubRecordData();
                     break;
@@ -85,6 +86,7 @@ void ESM4::IdleMarker::load(ESM4::Reader& reader)
             case ESM::fourCC("MODC"):
             case ESM::fourCC("MODS"):
             case ESM::fourCC("MODF"): // Model data end
+            case ESM::fourCC("PNAM"): // FO4 animation archetype
             case ESM::fourCC("QNAM"):
                 reader.skipSubRecordData();
                 break;

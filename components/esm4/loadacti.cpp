@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018, 2020-2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -28,6 +31,7 @@
 
 #include <stdexcept>
 
+#include "common.hpp"
 #include "reader.hpp"
 //#include "writer.hpp"
 
@@ -35,6 +39,7 @@ void ESM4::Activator::load(ESM4::Reader& reader)
 {
     mId = reader.getFormIdFromHeader();
     mFlags = reader.hdr().record.flags;
+    mGameFormat = reader.gameFormat();
 
     while (reader.getSubRecordHeader())
     {
@@ -64,13 +69,32 @@ void ESM4::Activator::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("INAM"):
                 reader.getFormId(mRadioTemplate);
-                break; // FONV
+                break; // FNV
             case ESM::fourCC("RNAM"):
-                reader.getFormId(mRadioStation);
+                switch (mGameFormat)
+                {
+                    case ESM::GameFormat::FO3:
+                    case ESM::GameFormat::FNV:
+                    {
+                        reader.getFormId(mRadioStation); // Radio station
+                        break;
+                    }
+                    case ESM::GameFormat::TES5:
+                    {
+                        reader.getLocalizedString(mActivationPrompt); // Activation text override
+                        break;
+                    }
+                    default:
+                        reader.skipSubRecordData();
+                        break;
+                }
                 break;
             case ESM::fourCC("XATO"):
                 reader.getZString(mActivationPrompt);
-                break; // FONV
+                break; // FNV
+            case ESM::fourCC("ATTX"): // FO4 activation text override
+                reader.getLocalizedString(mActivationPrompt);
+                break;
             case ESM::fourCC("MODT"): // Model data
             case ESM::fourCC("MODC"):
             case ESM::fourCC("MODS"):
@@ -97,7 +121,6 @@ void ESM4::Activator::load(ESM4::Reader& reader)
             case ESM::fourCC("CIS2"):
             case ESM::fourCC("CITC"):
             case ESM::fourCC("NVNM"):
-            case ESM::fourCC("ATTX"): // FO4
             case ESM::fourCC("FTYP"): // FO4
             case ESM::fourCC("NTRM"): // FO4
             case ESM::fourCC("PTRN"): // FO4
@@ -115,6 +138,12 @@ void ESM4::Activator::load(ESM4::Reader& reader)
 // void ESM4::Activator::save(ESM4::Writer& writer) const
 //{
 // }
+
+bool ESM4::Activator::isFlaggedMarker() const
+{
+    return (mGameFormat == ESM::GameFormat::TES5 || mGameFormat == ESM::GameFormat::FO4)
+        && (mFlags & ESM4::Rec_Marker) != 0;
+}
 
 // void ESM4::Activator::blank()
 //{

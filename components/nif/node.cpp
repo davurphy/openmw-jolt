@@ -30,6 +30,20 @@ namespace
             data.mNumTriangles > 0 ? static_cast<std::size_t>(data.mNumTriangles) : std::size_t{ 0 });
     }
 
+    void bsVertDataToJPHMeshShape(
+        JPH::MeshShapeSettings& mesh, const std::vector<Nif::BSVertexData>& data, bool fullPrecision, std::size_t numIndices)
+    {
+        // FIXME: copying vertices/indices individually is unreasonable
+        mesh.mTriangleVertices.reserve(data.size());
+        for (const auto& elem : data)
+        {
+            const osg::Vec3f vertex = fullPrecision ? Misc::Convert::makeOsgVec3f(elem.mVertex.ptr())
+                                                    : Misc::Convert::makeOsgVec3f(elem.mHalfVertex.data());
+            mesh.mTriangleVertices.push_back(Misc::Convert::toJolt<JPH::Float3>(vertex));
+        }
+        mesh.mIndexedTriangles.reserve(numIndices / 3);
+    }
+
     void trianglesToJPHMeshShape(JPH::MeshShapeSettings& mesh, const std::vector<unsigned short>& triangles)
     {
         for (std::size_t i = 0; i < triangles.size(); i += 3)
@@ -208,6 +222,31 @@ namespace Nif
             if (!child.empty())
                 child->mParents.push_back(this);
         }
+    }
+
+    const NiNode* NiNode::findRootCollisionNode(bool recursive) const
+    {
+        // Yes, this search needs to be reversed
+        for (auto it = mChildren.crbegin(); it != mChildren.crend(); ++it)
+        {
+            const NiAVObjectPtr& child = *it;
+            if (child.empty())
+                continue;
+
+            if (child->mRecordType == Nif::RC_RootCollisionNode)
+                return static_cast<const NiNode*>(child.getPtr());
+
+            if (recursive)
+            {
+                const NiNode* childNode = dynamic_cast<const NiNode*>(child.getPtr());
+                if (!childNode)
+                    continue;
+                if (const NiNode* found = childNode->findRootCollisionNode(recursive))
+                    return found;
+            }
+        }
+
+        return nullptr;
     }
 
     void NiGeometry::MaterialData::read(NIFStream* nif)
@@ -480,9 +519,9 @@ namespace Nif
         NiNode::read(nif);
 
         if (nif->getVersion() >= NIFStream::generateVersion(10, 1, 0, 0))
-            mMode = nif->get<uint16_t>() & 0x7;
+            mMode = static_cast<BillboardMode>(nif->get<uint16_t>() & 0x7);
         else
-            mMode = (mFlags >> 5) & 0x3;
+            mMode = static_cast<BillboardMode>((mFlags >> 5) & 0x3);
     }
 
     void NiDefaultAVObjectPalette::read(NIFStream* nif)
@@ -582,6 +621,54 @@ namespace Nif
         mAlphaProperty.post(nif);
         if (!mSkin.empty())
             nif.setUseSkinning(true);
+    }
+
+    std::unique_ptr<JPH::MeshShapeSettings> BSTriShape::getCollisionShape() const
+    {
+        const std::vector<BSVertexData>* vertData = &mVertData;
+        const BSVertexDesc* vertDesc = &mVertDesc;
+        std::vector<const std::vector<unsigned short>*> triangleLists;
+
+        const NiSkinPartition* partitions = nullptr;
+        if (!mSkin.empty()
+            && (mSkin->mRecordType == RC_NiSkinInstance || mSkin->mRecordType == RC_BSDismemberSkinInstance))
+            partitions = static_cast<const NiSkinInstance*>(mSkin.getPtr())->getPartitions();
+
+        // Skinned SSE
+        if (partitions != nullptr && !partitions->mVertexData.empty())
+        {
+            vertData = &partitions->mVertexData;
+            vertDesc = &partitions->mVertexDesc;
+
+            triangleLists.reserve(partitions->mPartitions.size());
+            for (const auto& partition : partitions->mPartitions)
+                triangleLists.push_back(&partition.mTrueTriangles);
+        }
+        // FO4 and unskinned SSE
+        else
+            triangleLists.push_back(&mTriangles);
+
+        if (!(vertDesc->mFlags & BSVertexDesc::VertexAttribute::Vertex))
+            return nullptr;
+
+        std::size_t numIndices = 0;
+        for (const auto* triangles : triangleLists)
+            numIndices += triangles->size();
+        if (numIndices < 3)
+            return nullptr;
+
+        auto mesh = std::make_unique<JPH::MeshShapeSettings>();
+        mesh->mBuildQuality = JPH::MeshShapeSettings::EBuildQuality::FavorRuntimePerformance;
+        const bool fullPrecision = vertDesc->mFlags & BSVertexDesc::VertexAttribute::Full_Precision;
+        bsVertDataToJPHMeshShape(*mesh, *vertData, fullPrecision, numIndices);
+
+        for (const auto* triangles : triangleLists)
+            trianglesToJPHMeshShape(*mesh, *triangles);
+
+        if (mesh->mIndexedTriangles.empty())
+            return nullptr;
+
+        return mesh;
     }
 
     void BSDynamicTriShape::read(NIFStream* nif)

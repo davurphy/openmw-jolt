@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2015, 2018, 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -32,6 +35,7 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/gameformat.hpp>
 
 #include "cellgrid.hpp"
 #include "vertex.hpp"
@@ -73,8 +77,8 @@ namespace ESM4
 
         struct NVNMstruct
         {
-            std::uint32_t unknownNVER;
-            std::uint32_t unknownLCTN;
+            std::uint32_t version;
+            std::uint32_t crc; // CRC hash of "PathingCell"
             ESM::FormId worldSpaceId;
             CellGrid cellGrid;
             std::vector<Vertex> verticies;
@@ -101,6 +105,7 @@ namespace ESM4
 
         ESM::FormId mId; // from the header
         std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;

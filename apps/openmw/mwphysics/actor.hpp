@@ -28,7 +28,7 @@ namespace MWPhysics
     class Actor final : public PtrHolder
     {
     public:
-        Actor(const MWWorld::Ptr& ptr, const Resource::PhysicsShape* shape, PhysicsTaskScheduler* scheduler,
+        Actor(const MWWorld::Ptr& ptr, const Resource::PhysicsShape& shape, PhysicsTaskScheduler* scheduler,
             bool canWaterWalk, DetourNavigator::CollisionShapeType collisionShapeType);
         ~Actor() override;
 

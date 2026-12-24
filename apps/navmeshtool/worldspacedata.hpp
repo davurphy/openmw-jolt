@@ -1,4 +1,4 @@
-﻿#ifndef OPENMW_NAVMESHTOOL_WORLDSPACEDATA_H
+#ifndef OPENMW_NAVMESHTOOL_WORLDSPACEDATA_H
 #define OPENMW_NAVMESHTOOL_WORLDSPACEDATA_H
 
 #include <memory>
@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
+#include <components/detournavigator/settings.hpp>
 #include <components/detournavigator/tilecachedrecastmeshmanager.hpp>
 #include <components/esm3/loadland.hpp>
 #include <components/misc/convert.hpp>
@@ -38,20 +39,16 @@ namespace EsmLoader
     struct EsmData;
 }
 
-namespace DetourNavigator
-{
-    struct Settings;
-}
-
 namespace NavMeshTool
 {
     using DetourNavigator::ObjectTransform;
+    using DetourNavigator::RecastSettings;
     using DetourNavigator::TileCachedRecastMeshManager;
 
     class PhysicsObject
     {
     public:
-        PhysicsObject(osg::ref_ptr<Resource::PhysicsShapeInstance>&& shapeInstance, const ESM::Position& position,
+        PhysicsObject(std::shared_ptr<Resource::PhysicsShapeInstance>&& shapeInstance, const ESM::Position& position,
             float localScaling)
             : mShapeInstance(std::move(shapeInstance))
             , mObjectTransform{ position, localScaling }
@@ -61,29 +58,44 @@ namespace NavMeshTool
             worldTransform = osg::Matrixd::scale(osg::Vec3f(localScaling, localScaling, localScaling)) * worldTransform;
         }
 
-        const osg::ref_ptr<Resource::PhysicsShapeInstance>& getShapeInstance() const noexcept { return mShapeInstance; }
+        const std::shared_ptr<Resource::PhysicsShapeInstance>& getShapeInstance() const noexcept
+        {
+            return mShapeInstance;
+        }
         const DetourNavigator::ObjectTransform& getObjectTransform() const noexcept { return mObjectTransform; }
         JPH::Shape& getShape() const noexcept { return *mShapeInstance->mCollisionShape.GetPtr(); }
         const osg::Matrixd& getWorldTransform() const noexcept { return worldTransform; }
 
     private:
-        osg::ref_ptr<Resource::PhysicsShapeInstance> mShapeInstance;
+        std::shared_ptr<Resource::PhysicsShapeInstance> mShapeInstance;
         DetourNavigator::ObjectTransform mObjectTransform;
         osg::Matrixd worldTransform;
+    };
+
+    struct TilesData
+    {
+        const RecastSettings mSettings;
+        TileCachedRecastMeshManager mTileCachedRecastMeshManager;
+        std::vector<PhysicsObject> mObjects;
+        std::vector<std::unique_ptr<ESM::Land::LandData>> mLandData;
+        std::vector<std::vector<float>> mHeightfields;
+
+        explicit TilesData(const RecastSettings& settings)
+            : mSettings(settings)
+            , mTileCachedRecastMeshManager(mSettings)
+        {
+        }
     };
 
     struct WorldspaceData
     {
         ESM::RefId mWorldspace;
-        std::unique_ptr<TileCachedRecastMeshManager> mTileCachedRecastMeshManager;
         JPH::AABox mAabb;
         bool mAabbInitialized = false;
         std::vector<DetourNavigator::TilePosition> mTiles;
-        std::vector<PhysicsObject> mObjects;
-        std::vector<std::unique_ptr<ESM::Land::LandData>> mLandData;
-        std::vector<std::vector<float>> mHeightfields;
+        std::shared_ptr<TilesData> mTilesData;
 
-        WorldspaceData(ESM::RefId worldspace, const DetourNavigator::RecastSettings& settings);
+        WorldspaceData(ESM::RefId worldspace, const RecastSettings& settings);
     };
 
     std::unordered_map<ESM::RefId, std::vector<std::size_t>> collectWorldspaceCells(

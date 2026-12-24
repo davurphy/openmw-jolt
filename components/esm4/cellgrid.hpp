@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2015-2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -34,7 +37,12 @@
 
 namespace ESM4
 {
+    class Reader;
+
     using CellGrid = std::variant<ESM::FormId, Grid>;
+
+    // TES5 and FO4 navmesh location: exteriors have worldspace and grid, interiors have null worldspace and a cell
+    void readPathingCell(Reader& reader, ESM::FormId& worldSpaceId, CellGrid& cellGrid);
 }
 
 #endif // OPENMW_COMPONENTS_ESM4_CELLGRID_H

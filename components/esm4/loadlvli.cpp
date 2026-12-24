@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018-2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -77,9 +80,9 @@ void ESM4::LevelledItem::load(ESM4::Reader& reader)
                 break;
             }
             case ESM::fourCC("LLCT"):
-            case ESM::fourCC("OBND"): // FO3/FONV
-            case ESM::fourCC("COED"): // FO3/FONV
-            case ESM::fourCC("LVLG"): // FO3/FONV
+            case ESM::fourCC("OBND"): // FO3/FNV
+            case ESM::fourCC("COED"): // FO3/FNV
+            case ESM::fourCC("LVLG"): // FO3/FNV
             case ESM::fourCC("LLKC"): // FO4
             case ESM::fourCC("LVLM"): // FO4
             case ESM::fourCC("LVSG"): // FO4

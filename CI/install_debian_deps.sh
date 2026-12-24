@@ -21,10 +21,7 @@ declare -rA GROUPED_DEPS=(
     curl
     gcc
     git
-    libclang-dev
     ninja-build
-    python3-clang
-    python3-pip
     unzip
   "
 
@@ -35,7 +32,7 @@ declare -rA GROUPED_DEPS=(
 
     libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
     libsdl2-dev libqt6opengl6-dev qt6-tools-dev qt6-tools-dev-tools libopenal-dev
-    libunshield-dev libtinyxml-dev libbullet-dev liblz4-dev libpng-dev libjpeg-dev
+    libunshield-dev libtinyxml-dev liblz4-dev libpng-dev libjpeg-dev
     libluajit-5.1-dev librecast-dev libsqlite3-dev ca-certificates libicu-dev
     libyaml-cpp-dev libqt6svg6 libqt6svg6-dev
   "
@@ -62,6 +59,7 @@ declare -rA GROUPED_DEPS=(
 
   [openmw-integration-tests]="
     ca-certificates
+    curl
     gdb
     git
     git-lfs
@@ -71,15 +69,18 @@ declare -rA GROUPED_DEPS=(
     libboost-iostreams1.83.0
     libboost-program-options1.83.0
     libboost-system1.83.0
-    libbullet3.24
+    libc6-dbg
     libcollada-dom2.5-dp0
     libicu74
     libjpeg8
     libluajit-5.1-2
     liblz4-1
     libmyguiengine3debian1v5
+    libmyguiengine3debian1v5-dbgsym
     libopenal1
-    libopenscenegraph161
+    libopenscenegraph162
+    libopenscenegraph162-dbgsym
+    libopenthreads21-dbgsym
     libpng16-16
     libqt6opengl6
     librecast1
@@ -89,7 +90,6 @@ declare -rA GROUPED_DEPS=(
     libswscale7
     libtinyxml2.6.2v5
     libyaml-cpp0.8
-    python3-pip
     xvfb
   "
 
@@ -145,6 +145,28 @@ done
 while true; do
   add-apt-repository -y ppa:openmw/staging && break
 done
+
+if [[ "${ENABLE_DEBUG_ARCHIVES:-}" ]]; then
+  apt-get -qq -o dir::cache::archives="$APT_CACHE_DIR" install -y --no-install-recommends ubuntu-dbgsym-keyring >/dev/null
+
+  codename="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+
+  cat > /etc/apt/sources.list.d/ddebs.list <<EOF
+deb http://ddebs.ubuntu.com ${codename} main universe
+deb http://ddebs.ubuntu.com ${codename}-updates main universe
+EOF
+
+  for file in \
+      "/etc/apt/sources.list.d/openmw-ubuntu-openmw-${codename}.sources" \
+      "/etc/apt/sources.list.d/openmw-ubuntu-openmw-daily-${codename}.sources" \
+      "/etc/apt/sources.list.d/openmw-ubuntu-staging-${codename}.sources"; do
+    sed -i 's,^Components: main$,Components: main main/debug,' "${file}"
+  done
+
+  while true; do
+    apt-get update -yqq && break
+  done
+fi
 
 apt-get -qq -o dir::cache::archives="$APT_CACHE_DIR" install -y --no-install-recommends "${deps[@]}" >/dev/null
 apt list --installed

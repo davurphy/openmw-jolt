@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2019-2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -58,7 +61,7 @@ void ESM4::TalkingActivator::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("INAM"):
                 reader.getFormId(mRadioTemplate);
-                break; // FONV
+                break; // FNV
             case ESM::fourCC("MODL"):
                 reader.getZString(mModel);
                 break;
@@ -79,6 +82,8 @@ void ESM4::TalkingActivator::load(ESM4::Reader& reader)
             case ESM::fourCC("MODF"): // Model data end
             case ESM::fourCC("OBND"):
             case ESM::fourCC("VMAD"):
+            case ESM::fourCC("KSIZ"):
+            case ESM::fourCC("KWDA"):
                 reader.skipSubRecordData();
                 break;
             default:

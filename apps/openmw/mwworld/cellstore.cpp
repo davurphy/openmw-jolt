@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <type_traits>
 
 #include <components/debug/debuglog.hpp>
 
@@ -63,6 +64,7 @@
 #include <components/esm4/loadnpc.hpp>
 #include <components/esm4/loadrefr.hpp>
 #include <components/esm4/loadscol.hpp>
+#include <components/esm4/loadsoun.hpp>
 #include <components/esm4/loadstat.hpp>
 #include <components/esm4/loadterm.hpp>
 #include <components/esm4/loadtree.hpp>
@@ -402,13 +404,13 @@ namespace MWWorld
     };
 
     template <typename X>
-    void CellRefList<X>::load(ESM::CellRef& ref, bool deleted, const MWWorld::ESMStore& esmStore)
+    void CellRefList<X>::load(ESM::CellRef& ref, bool deleted, bool replaceExisting, const MWWorld::ESMStore& esmStore)
     {
         const MWWorld::Store<X>& store = esmStore.get<X>();
 
         if (const X* ptr = store.search(ref.mRefID))
         {
-            typename std::list<LiveRef>::iterator iter = std::find(mList.begin(), mList.end(), ref.mRefNum);
+            auto iter = replaceExisting ? std::find(mList.begin(), mList.end(), ref.mRefNum) : mList.end();
 
             LiveRef liveCellRef(ref, ptr);
 
@@ -433,7 +435,7 @@ namespace MWWorld
     }
 
     template <typename X, typename R>
-    static void loadImpl(const R& ref, const MWWorld::ESMStore& esmStore, auto& list)
+    static void loadImpl(const R& ref, const MWWorld::ESMStore& esmStore, auto& list, MWWorld::CellStore& cellStore)
     {
         const MWWorld::Store<X>& store = esmStore.get<X>();
         const X* ptr = store.search(ref.mBaseObj);
@@ -445,20 +447,27 @@ namespace MWWorld
         LiveCellRef<X> liveCellRef(ref, ptr);
         if (!isEnabled(ref, esmStore))
             liveCellRef.mData.disable();
+        if constexpr (std::is_same_v<R, ESM4::Reference>)
+            if (ref.mIsImposter) // TODO: ESM4 regions toggle FNV imposter refs on/off
+                liveCellRef.mData.disable();
         list.push_back(std::move(liveCellRef));
+        // Register at load so refs disabled here (enable-parent ESM4 REFRs) stay resolvable by FormId —
+        // scene insertion skips disabled objects. Idempotent; dereg is destruction-bound.
+        if (!list.back().isDeleted())
+            MWBase::Environment::get().getWorldModel()->registerPtr(MWWorld::Ptr(&list.back(), &cellStore));
     }
 
     template <typename X>
-    void CellRefList<X>::load(const ESM4::Reference& ref, const MWWorld::ESMStore& esmStore)
+    void CellRefList<X>::load(const ESM4::Reference& ref, const MWWorld::ESMStore& esmStore, CellStore& cellStore)
     {
         if constexpr (ESM::isESM4Rec(X::sRecordId) && !isESM4ActorRec(X::sRecordId))
-            loadImpl<X>(ref, esmStore, mList);
+            loadImpl<X>(ref, esmStore, mList, cellStore);
     }
     template <typename X>
-    void CellRefList<X>::load(const ESM4::ActorCharacter& ref, const MWWorld::ESMStore& esmStore)
+    void CellRefList<X>::load(const ESM4::ActorCharacter& ref, const MWWorld::ESMStore& esmStore, CellStore& cellStore)
     {
         if constexpr (isESM4ActorRec(X::sRecordId))
-            loadImpl<X>(ref, esmStore, mList);
+            loadImpl<X>(ref, esmStore, mList, cellStore);
     }
 
     template <typename X>
@@ -929,8 +938,8 @@ namespace MWWorld
 
         ESM::RecNameInts foundType = static_cast<ESM::RecNameInts>(store.find(ref.mBaseObj));
 
-        Misc::tupleForEach(this->mCellStoreImp->mRefLists, [&ref, &store, foundType](auto& x) {
-            recNameSwitcher(x, foundType, [&ref, &store](auto& storeIn) { storeIn.load(ref, store); });
+        Misc::tupleForEach(this->mCellStoreImp->mRefLists, [this, &ref, &store, foundType](auto& x) {
+            recNameSwitcher(x, foundType, [this, &ref, &store](auto& storeIn) { storeIn.load(ref, store, *this); });
         });
     }
 
@@ -939,8 +948,8 @@ namespace MWWorld
         const MWWorld::ESMStore& store = mStore;
         ESM::RecNameInts foundType = static_cast<ESM::RecNameInts>(store.find(ref.mBaseObj));
 
-        Misc::tupleForEach(this->mCellStoreImp->mRefLists, [&ref, &store, foundType](auto& x) {
-            recNameSwitcher(x, foundType, [&ref, &store](auto& storeIn) { storeIn.load(ref, store); });
+        Misc::tupleForEach(this->mCellStoreImp->mRefLists, [this, &ref, &store, foundType](auto& x) {
+            recNameSwitcher(x, foundType, [this, &ref, &store](auto& storeIn) { storeIn.load(ref, store, *this); });
         });
     }
 
@@ -949,7 +958,8 @@ namespace MWWorld
         const MWWorld::ESMStore& store = mStore;
 
         auto it = refNumToID.find(ref.mRefNum);
-        if (it != refNumToID.end())
+        const bool replaceExisting = it != refNumToID.end();
+        if (replaceExisting)
         {
             if (it->second != ref.mRefID)
             {
@@ -968,12 +978,13 @@ namespace MWWorld
         bool handledType = false;
         if (foundType != 0)
         {
-            Misc::tupleForEach(
-                this->mCellStoreImp->mRefLists, [&ref, &deleted, &store, foundType, &handledType](auto& x) {
-                    recNameSwitcher(x, foundType, [&ref, &deleted, &store, &handledType](auto& storeIn) {
-                        handledType = true;
-                        storeIn.load(ref, deleted, store);
-                    });
+            Misc::tupleForEach(this->mCellStoreImp->mRefLists,
+                [&ref, &deleted, replaceExisting, &store, foundType, &handledType](auto& x) {
+                    recNameSwitcher(
+                        x, foundType, [&ref, &deleted, replaceExisting, &store, &handledType](auto& storeIn) {
+                            handledType = true;
+                            storeIn.load(ref, deleted, replaceExisting, store);
+                        });
                 });
         }
         else
@@ -1160,10 +1171,12 @@ namespace MWWorld
     {
         if (mState == State_Loaded)
         {
+            // Refs with no custom data are at default dynamic stats — there is nothing to restore,
+            // and touching them would force-allocate custom data that then bloats the save file.
             for (MWWorld::LiveCellRef<ESM::Creature>& creature : get<ESM::Creature>().mList)
             {
                 Ptr ptr = getCurrentPtr(&creature);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0)
+                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData())
                 {
                     MWBase::Environment::get().getMechanicsManager()->restoreDynamicStats(ptr, hours, true);
                 }
@@ -1171,7 +1184,7 @@ namespace MWWorld
             for (MWWorld::LiveCellRef<ESM::NPC>& npc : get<ESM::NPC>().mList)
             {
                 Ptr ptr = getCurrentPtr(&npc);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0)
+                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData())
                 {
                     MWBase::Environment::get().getMechanicsManager()->restoreDynamicStats(ptr, hours, true);
                 }
@@ -1186,10 +1199,12 @@ namespace MWWorld
 
         if (mState == State_Loaded)
         {
+            // Skip refs that have no custom data — they have no container to recharge,
+            // and getContainerStore() would force-allocate custom data and bloat the save file.
             for (MWWorld::LiveCellRef<ESM::Creature>& creature : get<ESM::Creature>().mList)
             {
                 Ptr ptr = getCurrentPtr(&creature);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0)
+                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData())
                 {
                     ptr.getClass().getContainerStore(ptr).rechargeItems(duration);
                 }
@@ -1197,7 +1212,7 @@ namespace MWWorld
             for (MWWorld::LiveCellRef<ESM::NPC>& npc : get<ESM::NPC>().mList)
             {
                 Ptr ptr = getCurrentPtr(&npc);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0)
+                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData())
                 {
                     ptr.getClass().getContainerStore(ptr).rechargeItems(duration);
                 }
@@ -1205,7 +1220,7 @@ namespace MWWorld
             for (MWWorld::LiveCellRef<ESM::Container>& container : get<ESM::Container>().mList)
             {
                 Ptr ptr = getCurrentPtr(&container);
-                if (!ptr.isEmpty() && ptr.getRefData().getCustomData() != nullptr && ptr.getCellRef().getCount() > 0
+                if (!ptr.isEmpty() && ptr.getRefData().hasCustomData() && ptr.getCellRef().getCount() > 0
                     && ptr.getClass().getContainerStore(ptr).isResolved())
                 {
                     ptr.getClass().getContainerStore(ptr).rechargeItems(duration);
@@ -1229,27 +1244,35 @@ namespace MWWorld
                      it != get<ESM::Container>().mList.end(); ++it)
                 {
                     Ptr ptr = getCurrentPtr(&*it);
-                    ptr.getClass().respawn(ptr);
+                    if (ptr.getRefData().hasCustomData())
+                        ptr.getClass().respawn(ptr);
                 }
             }
 
-            // Actors need to respawn here even if they've been moved to another cell
+            // Skip refs with no custom data: they cannot have been killed, looted, or had their inventory
+            // generated, so respawn/clearCorpse have no work to do and would only force-allocate custom
+            // data that then bloats the save file. Actors need to respawn here even if they've been moved
+            // to another cell.
             for (LiveCellRefBase& base : get<ESM::Creature>().mList)
             {
                 Ptr ptr = getCurrentPtr(&base);
+                if (!ptr.getRefData().hasCustomData())
+                    continue;
                 clearCorpse(ptr, mStore);
                 ptr.getClass().respawn(ptr);
             }
             for (LiveCellRefBase& base : get<ESM::NPC>().mList)
             {
                 Ptr ptr = getCurrentPtr(&base);
+                if (!ptr.getRefData().hasCustomData())
+                    continue;
                 clearCorpse(ptr, mStore);
                 ptr.getClass().respawn(ptr);
             }
             for (LiveCellRefBase& base : get<ESM::CreatureLevList>().mList)
             {
                 Ptr ptr = getCurrentPtr(&base);
-                if (!ptr.mRef->isDeleted())
+                if (!ptr.mRef->isDeleted() && ptr.getRefData().hasCustomData())
                     ptr.getClass().respawn(ptr);
             }
             for (const auto& [base, _] : mMovedHere)
@@ -1261,7 +1284,7 @@ namespace MWWorld
                     case ESM::CreatureLevList::sRecordId:
                     {
                         MWWorld::Ptr ptr(base, this);
-                        if (ptr.mRef->isDeleted())
+                        if (ptr.mRef->isDeleted() || !ptr.getRefData().hasCustomData())
                             continue;
                         // Remove actors that have been dead a while, but don't belong here and didn't get hit by the
                         // logic above

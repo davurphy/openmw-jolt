@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2015-2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -208,6 +211,16 @@ namespace ESM4
             mHeader.load(*this);
             mCtx.fileRead += mCtx.recordHeader.record.dataSize;
 
+            // check for the presence of a header form version
+            if (hasFormVersion())
+                mHeaderFormVersion = static_cast<std::uint16_t>(formVersion());
+
+            // assign the file a probable game format
+            mGameFormat = ESM::getGameFormat(esmVersion(), mHeaderFormVersion, mHeader.mMaster);
+            if (mGameFormat == ESM::GameFormat::Unknown)
+                Log(Debug::Error) << "Unrecognized format in " << filename << ": ESM version " << esmVersionF()
+                                  << ", form version "
+                                  << (mHeaderFormVersion ? std::to_string(*mHeaderFormVersion) : "none");
             buildLStringIndex(); // for localised strings in Skyrim
         }
         else
@@ -529,16 +542,25 @@ namespace ESM4
 
         if ((mCtx.recordHeader.record.flags & Rec_Compressed) != 0)
         {
+            if (mCtx.recordHeader.record.dataSize < sizeof(std::uint32_t))
+                throw std::runtime_error("Compressed record is too small");
+
             mStream->read(reinterpret_cast<char*>(&uncompressedSize), sizeof(std::uint32_t));
 
             const std::streamoff position = mStream->tellg();
 
             const std::uint32_t recordSize = mCtx.recordHeader.record.dataSize - sizeof(std::uint32_t);
+            if (position < 0 || recordSize > mFileSize - static_cast<std::size_t>(position))
+                throw std::runtime_error("Compressed record is larger than the remaining file");
+            // zlib format theoretical maximum expansion
+            if (uncompressedSize > std::uint64_t(recordSize) * 1032)
+                throw std::runtime_error("Compressed record has an invalid uncompressed size");
+
             std::vector<char> compressed(recordSize);
             mStream->read(compressed.data(), recordSize);
             mSavedStream = std::move(mStream);
 
-            mCtx.recordHeader.record.dataSize = uncompressedSize - sizeof(uncompressedSize);
+            mCtx.recordHeader.record.dataSize = uncompressedSize;
 
             auto memoryStreamPtr = decompress(position, compressed, uncompressedSize);
 
@@ -550,10 +572,11 @@ namespace ESM4
                 char* data = memoryStreamPtr->getRawData();
                 for (unsigned int i = 0; i < uncompressedSize; ++i)
                 {
-                    if (data[i] > 64 && data[i] < 91)
-                        ss << (char)(data[i]) << " ";
+                    if (data[i] >= 'A' && data[i] <= 'Z')
+                        ss << data[i] << " ";
                     else
-                        ss << std::setfill('0') << std::setw(2) << std::hex << (int)(data[i]);
+                        ss << std::setfill('0') << std::setw(2) << std::hex
+                           << static_cast<int>(static_cast<unsigned char>(data[i]));
                     if ((i & 0x000f) == 0xf)
                         ss << "\n";
                     else if (i < uncompressedSize - 1)

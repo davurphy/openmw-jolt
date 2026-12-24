@@ -232,10 +232,13 @@ namespace DetourNavigator
         std::vector<std::thread> mThreads;
         std::unique_ptr<DbWorker> mDbWorker;
         std::atomic_size_t mDbGetTileHits{ 0 };
+        std::atomic_size_t mPostedCount{ 0 };
 
         void process() noexcept;
 
         JobStatus processJob(Job& job);
+
+        inline JobStatus markAsEmpty(const Job& job, GuardedNavMeshCacheItem& navMeshCacheItem);
 
         inline JobStatus processInitialJob(Job& job, GuardedNavMeshCacheItem& navMeshCacheItem);
 
@@ -251,8 +254,6 @@ namespace DetourNavigator
         bool lockTile(std::size_t jobId, const AgentBounds& agentBounds, const TilePosition& changedTile);
 
         void unlockTile(std::size_t jobId, const AgentBounds& agentBounds, const TilePosition& changedTile);
-
-        inline std::size_t getTotalJobs() const;
 
         inline void cleanupLastUpdates() noexcept;
 

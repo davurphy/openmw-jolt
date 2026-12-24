@@ -1,9 +1,0 @@
-#ifndef OPENMW_MWPHYSICS_COLLISIONTYPE_H
-#define OPENMW_MWPHYSICS_COLLISIONTYPE_H
-
-namespace MWPhysics
-{
-
-}
-
-#endif

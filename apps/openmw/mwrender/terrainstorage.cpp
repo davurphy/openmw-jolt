@@ -1,9 +1,12 @@
 #include "terrainstorage.hpp"
 
+#include <components/bgsm/file.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/esm3/loadland.hpp>
 #include <components/esm4/loadltex.hpp>
 #include <components/esm4/loadtxst.hpp>
 #include <components/esm4/loadwrld.hpp>
+#include <components/resource/bgsmfilemanager.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwworld/esmstore.hpp"
@@ -102,15 +105,17 @@ namespace MWRender
         return mLandManager.get();
     }
 
-    osg::ref_ptr<const ESMTerrain::LandObject> TerrainStorage::getLand(ESM::ExteriorCellLocation cellLocation)
+    std::shared_ptr<const ESMTerrain::LandObject> TerrainStorage::getLand(ESM::ExteriorCellLocation cellLocation)
     {
         return mLandManager->getLand(cellLocation);
     }
 
-    const std::string* TerrainStorage::getLandTexture(std::uint16_t index, int plugin)
+    const VFS::Path::Normalized* TerrainStorage::getLandTexture(std::uint16_t index, int plugin)
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
-        return esmStore.get<ESM::LandTexture>().search(index, plugin);
+        if (const ESM::Path* const path = esmStore.get<ESM::LandTexture>().search(index, plugin))
+            return &path->getNormalized();
+        return nullptr;
     }
 
     const ESM4::LandTexture* TerrainStorage::getEsm4LandTexture(ESM::RefId ltexId) const
@@ -123,5 +128,18 @@ namespace MWRender
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
         return esmStore.get<ESM4::TextureSet>().search(txstId);
+    }
+
+    Bgsm::MaterialFilePtr TerrainStorage::getEsm4Material(VFS::Path::NormalizedView path) const
+    {
+        try
+        {
+            return mResourceSystem->getBgsmFileManager()->get(path);
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Warning) << "Failed to load material: " << e.what();
+            return nullptr;
+        }
     }
 }

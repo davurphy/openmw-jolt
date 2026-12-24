@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018-2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -33,6 +36,8 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/gameformat.hpp>
+#include <components/esm/path.hpp>
 
 namespace ESM4
 {
@@ -41,8 +46,8 @@ namespace ESM4
 
     struct Armor
     {
-        // WARN: TES4 Armorflags still has the general flags high bits
-        enum ArmorFlags
+        // WARN: TES4 Armorflags still has the general flags' high bits
+        enum ArmorFlagsTES4
         {
             TES4_Head = 0x00000001,
             TES4_Hair = 0x00000002,
@@ -60,7 +65,10 @@ namespace ESM4
             TES4_Shield = 0x00002000,
             TES4_Torch = 0x00004000,
             TES4_Tail = 0x00008000,
-            //
+        };
+
+        enum ArmorFlagsFO3 // FO3, FNV
+        {
             FO3_Head = 0x00000001,
             FO3_Hair = 0x00000002,
             FO3_UpperBody = 0x00000004,
@@ -81,7 +89,10 @@ namespace ESM4
             FO3_BodyAddOn1 = 0x00020000,
             FO3_BodyAddOn2 = 0x00040000,
             FO3_BodyAddOn3 = 0x00080000,
-            //
+        };
+
+        enum ArmorFlagsTES5
+        {
             TES5_Head = 0x00000001,
             TES5_Hair = 0x00000002,
             TES5_Body = 0x00000004,
@@ -113,7 +124,43 @@ namespace ESM4
             TES5_BodyAddOn15 = 0x10000000,
             TES5_BodyAddOn16 = 0x20000000,
             TES5_BodyAddOn17 = 0x40000000,
-            TES5_FX01 = 0x80000000
+            TES5_FX01 = 0x80000000,
+        };
+
+        enum ArmorFlagsFO4
+        {
+            FO4_HairTop = 0x00000001,
+            FO4_HairLong = 0x00000002,
+            FO4_FaceGenHead = 0x00000004,
+            FO4_Body = 0x00000008,
+            FO4_LeftHand = 0x00000010,
+            FO4_RightHand = 0x00000020,
+            FO4_UnderTorso = 0x00000040,
+            FO4_UnderLeftArm = 0x00000080,
+            FO4_UnderRightArm = 0x00000100,
+            FO4_UnderLeftLeg = 0x00000200,
+            FO4_UnderRightLeg = 0x00000400,
+            FO4_ArmorTorso = 0x00000800,
+            FO4_ArmorLeftArm = 0x00001000,
+            FO4_ArmorRightArm = 0x00002000,
+            FO4_ArmorLeftLeg = 0x00004000,
+            FO4_ArmorRightLeg = 0x00008000,
+            FO4_Headband = 0x00010000,
+            FO4_Eyes = 0x00020000,
+            FO4_Beard = 0x00040000,
+            FO4_Mouth = 0x00080000,
+            FO4_Neck = 0x00100000,
+            FO4_Ring = 0x00200000,
+            FO4_Scalp = 0x00400000,
+            FO4_Decapitation = 0x00800000,
+            FO4_Unnamed54 = 0x01000000,
+            FO4_Unnamed55 = 0x02000000,
+            FO4_Unnamed56 = 0x04000000,
+            FO4_Unnamed57 = 0x08000000,
+            FO4_Unnamed58 = 0x10000000,
+            FO4_Shield = 0x20000000,
+            FO4_PipBoy = 0x40000000,
+            FO4_FX = 0x80000000
         };
 
         enum GeneralFlags
@@ -121,7 +168,7 @@ namespace ESM4
             TYPE_TES4 = 0x1000,
             TYPE_FO3 = 0x2000,
             TYPE_TES5 = 0x3000,
-            TYPE_FONV = 0x4000,
+            TYPE_FNV = 0x4000,
             //
             TES4_HideRings = 0x0001,
             TES4_HideAmulet = 0x0002,
@@ -142,22 +189,29 @@ namespace ESM4
 #pragma pack(push, 1)
         struct Data
         {
-            std::uint16_t armor; // only in TES4?
-            std::uint32_t value;
-            std::uint32_t health; // not in TES5?
-            float weight;
+            std::uint16_t mArmor; // only in TES4?
+            std::uint32_t mValue;
+            std::uint32_t mHealth; // not in TES5?
+            float mWeight;
         };
 #pragma pack(pop)
 
+        struct AddonRef
+        {
+            ESM::FormId mId;
+            std::uint16_t mIndex = 0; // addon group's index
+        };
+
         ESM::FormId mId; // from the header
         std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         std::string mFullName;
-        std::string mModelMale;
-        std::string mModelMaleWorld;
-        std::string mModelFemale;
-        std::string mModelFemaleWorld;
+        ESM::Path mModelMale;
+        ESM::Path mModelMaleWorld;
+        ESM::Path mModelFemale;
+        ESM::Path mModelFemaleWorld;
         std::string mText;
         std::string mIconMale;
         std::string mMiniIconMale;
@@ -167,7 +221,7 @@ namespace ESM4
         ESM::FormId mPickUpSound;
         ESM::FormId mDropSound;
 
-        std::string mModel; // FIXME: for OpenCS
+        ESM::Path mModel; // FIXME: for OpenCS
 
         float mBoundRadius;
 
@@ -177,7 +231,8 @@ namespace ESM4
         std::uint16_t mEnchantmentPoints;
         ESM::FormId mEnchantment;
 
-        std::vector<ESM::FormId> mAddOns; // TES5 ARMA
+        std::uint16_t mBaseAddonIndex = 0; // FO4 FNAM
+        std::vector<AddonRef> mAddonRefs; // TES5, FO4 MODL (and FO4 INDX)
         Data mData;
 
         void load(ESM4::Reader& reader);

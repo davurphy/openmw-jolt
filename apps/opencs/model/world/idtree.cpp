@@ -9,7 +9,10 @@
 #include <apps/opencs/model/world/columns.hpp>
 #include <apps/opencs/model/world/idtable.hpp>
 
+#include <cstddef>
 #include <stdexcept>
+
+using NestedCell = CSMWorld::NestedCollection::NestedCell;
 
 // NOTE: parent class still needs idCollection
 CSMWorld::IdTree::IdTree(NestedCollection* nestedCollection, CollectionBase* idCollection, unsigned int features)
@@ -99,7 +102,17 @@ bool CSMWorld::IdTree::setData(const QModelIndex& index, const QVariant& value, 
 
             mNestedCollection->setNestedData(
                 parentAddress.first, parentAddress.second, value, index.row(), index.column());
+
             emit dataChanged(index, index);
+
+            const NestedCell nestedCell = { parentAddress.second, index.row(), index.column() };
+            const int linkedColumn = mNestedCollection->findLinkedColumn(parentAddress.first, nestedCell);
+
+            if (linkedColumn != -1)
+            {
+                const QModelIndex linked = this->index(parentAddress.first, linkedColumn);
+                emit dataChanged(linked, linked);
+            }
 
             // Modifying a value can also change the Modified status of a record.
             int stateColumn = searchColumnIndex(Columns::ColumnId_Modification);
@@ -114,7 +127,17 @@ bool CSMWorld::IdTree::setData(const QModelIndex& index, const QVariant& value, 
         else
             return false;
     }
-    return IdTable::setData(index, value, role);
+    if (!IdTable::setData(index, value, role))
+        return false;
+
+    if (const auto cell = mNestedCollection->getLinkedCell(index.row(), index.column()))
+    {
+        const QModelIndex parent = this->index(index.row(), cell->mParentColumn);
+        const QModelIndex nested = this->index(cell->mRow, cell->mColumn, parent);
+        if (nested.isValid())
+            emit dataChanged(nested, nested);
+    }
+    return true;
 }
 
 Qt::ItemFlags CSMWorld::IdTree::flags(const QModelIndex& index) const
@@ -192,7 +215,7 @@ QModelIndex CSMWorld::IdTree::index(int row, int column, const QModelIndex& pare
 
 QModelIndex CSMWorld::IdTree::getNestedModelIndex(const std::string& id, int column) const
 {
-    return CSMWorld::IdTable::index(idCollection()->getIndex(ESM::RefId::stringRefId(id)), column);
+    return getModelIndex(id, column);
 }
 
 QModelIndex CSMWorld::IdTree::parent(const QModelIndex& index) const
@@ -245,7 +268,7 @@ void CSMWorld::IdTree::setNestedTable(const QModelIndex& index, const CSMWorld::
         throw std::logic_error("Tried to set nested table, but index has no children");
 
     bool removeRowsMode = false;
-    if (nestedTable.size() != this->nestedTable(index)->size())
+    if (nestedTable.size() != static_cast<std::size_t>(rowCount(index)))
     {
         emit resetStart(this->index(index.row(), 0).data().toString());
         removeRowsMode = true;

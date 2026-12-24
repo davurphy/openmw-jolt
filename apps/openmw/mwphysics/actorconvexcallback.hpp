@@ -10,8 +10,6 @@
 
 #include <osg/Vec3f>
 
-#include "../mwrender/joltdebugdraw.hpp"
-
 #include "joltlayers.hpp"
 #include "physicssystem.hpp"
 

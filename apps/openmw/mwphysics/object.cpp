@@ -1,26 +1,18 @@
 #include "object.hpp"
 #include "mtphysics.hpp"
+#include <memory>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/convert.hpp>
-#include <components/nifosg/nifloader.hpp>
-#include <components/nifosg/particle.hpp>
 #include <components/physicshelpers/collisionobject.hpp>
 #include <components/resource/physicsshape.hpp>
-#include <components/sceneutil/positionattitudetransform.hpp>
 
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 
 namespace MWPhysics
 {
-    namespace
-    {
-        std::mutex sCollidedObjectsMutex;
-        std::vector<const MWWorld::LiveCellRefBase*> sCollidedObjects;
-    }
-
-    Object::Object(const MWWorld::Ptr& ptr, osg::ref_ptr<Resource::PhysicsShapeInstance> shapeInstance,
+    Object::Object(const MWWorld::Ptr& ptr, std::shared_ptr<Resource::PhysicsShapeInstance> shapeInstance,
         osg::Quat rotation, int collisionType, PhysicsTaskScheduler* scheduler)
         : PtrHolder(ptr, osg::Vec3f())
         , mShapeInstance(std::move(shapeInstance))
@@ -29,7 +21,6 @@ namespace MWPhysics
         , mPosition(ptr.getRefData().getPosition().asVec3())
         , mRotation(rotation)
         , mTaskScheduler(scheduler)
-        , mCollidedWith(ScriptedCollisionType_None)
     {
         // Create a new shape instance from the settings
         // mBasePhysicsShape = mShapeInstance->mCollisionShape.get()->Create().Get();
@@ -53,9 +44,9 @@ namespace MWPhysics
         mTaskScheduler->destroyCollisionObject(mPhysicsBody);
     }
 
-    const Resource::PhysicsShapeInstance* Object::getShapeInstance() const
+    const std::shared_ptr<Resource::PhysicsShapeInstance>& Object::getShapeInstance() const
     {
-        return mShapeInstance.get();
+        return mShapeInstance;
     }
 
     void Object::setScale(float scale)
@@ -145,7 +136,8 @@ namespace MWPhysics
         return mShapeInstance->isAnimated();
     }
 
-    bool Object::animateCollisionShapes()
+    bool Object::animateCollisionShapes(const GetNodeTransformRelativeToBase& getNodeTransform,
+        const IsNodeIntersectionDisabled& isNodeIntersectionDisabled)
     {
         if (mShapeInstance->mAnimatedShapes.empty())
             return false;
@@ -160,28 +152,11 @@ namespace MWPhysics
 
         JPH::MutableCompoundShape* compound = static_cast<JPH::MutableCompoundShape*>(mBasePhysicsShape.GetPtr());
 
-        const auto getNodePathByRecordIndex = [this](int recordIndex) -> osg::NodePath* {
-            auto nodePathFound = mRecIndexToNodePath.find(recordIndex);
-            if (nodePathFound == mRecIndexToNodePath.end())
-            {
-                NifOsg::FindGroupByRecordIndex visitor(static_cast<unsigned int>(recordIndex));
-                mPtr.getRefData().getBaseNode()->accept(visitor);
-                if (!visitor.mFound)
-                    return nullptr;
-
-                osg::NodePath nodePath = visitor.mFoundPath;
-                nodePath.erase(nodePath.begin());
-                nodePathFound = mRecIndexToNodePath.emplace(recordIndex, std::move(nodePath)).first;
-            }
-
-            return &nodePathFound->second;
-        };
-
         bool result = false;
         for (const auto& [recordIndex, shapeIndex] : mShapeInstance->mAnimatedShapes)
         {
-            osg::NodePath* nodePath = getNodePathByRecordIndex(recordIndex);
-            if (!nodePath)
+            std::optional<osg::Matrixf> nodeTransform = getNodeTransform(mPtr, recordIndex);
+            if (!nodeTransform)
             {
                 Log(Debug::Warning) << "Warning: animateCollisionShapes can't find node " << recordIndex << " for "
                                     << mPtr.getCellRef().getRefId();
@@ -202,9 +177,7 @@ namespace MWPhysics
             if (const auto collisionSwitch = mShapeInstance->mCollisionSwitches.find(recordIndex);
                 collisionSwitch != mShapeInstance->mCollisionSwitches.end())
             {
-                osg::NodePath* switchNodePath = getNodePathByRecordIndex(collisionSwitch->second);
-                if (switchNodePath && !switchNodePath->empty()
-                    && switchNodePath->back()->getNodeMask() == NifOsg::Loader::getIntersectionDisabledNodeMask())
+                if (isNodeIntersectionDisabled && isNodeIntersectionDisabled(mPtr, collisionSwitch->second))
                 {
                     static const JPH::Vec3 disabledPosition(1.0e8f, 1.0e8f, 1.0e8f);
                     static const JPH::Quat disabledRotation = JPH::Quat::sIdentity();
@@ -217,7 +190,7 @@ namespace MWPhysics
                 }
             }
 
-            osg::Matrixf matrix = osg::computeLocalToWorld(*nodePath);
+            osg::Matrixf matrix = *nodeTransform;
             osg::Vec3f scale = matrix.getScale();
             matrix.orthoNormalize(matrix);
 
@@ -244,41 +217,41 @@ namespace MWPhysics
                 result = true;
             }
         }
+
+        if (result)
+        {
+            // The broad phase keeps its own copy of the bounds and has to be told that they changed.
+            const JPH::Vec3 centerOfMass = mPhysicsBody->GetShape()->GetCenterOfMass();
+            lock.ReleaseLock();
+            mTaskScheduler->getBodyInterface().NotifyShapeChanged(
+                getPhysicsBody(), centerOfMass, false, JPH::EActivation::DontActivate);
+        }
+
         return result;
     }
 
     bool Object::collidedWith(ScriptedCollisionType type) const
     {
-        return mCollidedWith & type;
+        const auto frame = mTaskScheduler->getCollisionFrame();
+        const auto state = mScriptedCollisions.load(std::memory_order_relaxed);
+        return state.mFrame == frame && (state.mFlags & static_cast<std::uint32_t>(type)) != 0;
     }
 
     void Object::addCollision(ScriptedCollisionType type)
     {
-        bool firstCollisionForThisFrame = false;
+        const auto flag = static_cast<std::uint32_t>(type);
+        // Acquire pairs with release stores below so Read-Read Coherence on mCollisionFrame prevents regressing mFrame.
+        auto state = mScriptedCollisions.load(std::memory_order_acquire);
+        for (;;)
         {
-            std::unique_lock<std::mutex> lock(mPositionMutex);
-            firstCollisionForThisFrame = mCollidedWith == ScriptedCollisionType_None;
-            mCollidedWith |= type;
+            const auto frame = mTaskScheduler->getCollisionFrame();
+            const std::uint32_t flags = (state.mFrame == frame ? state.mFlags : 0u) | flag;
+            if (state.mFrame == frame && state.mFlags == flags)
+                return;
+            const ScriptedCollisionState next{ frame, flags };
+            if (mScriptedCollisions.compare_exchange_weak(
+                    state, next, std::memory_order_release, std::memory_order_acquire))
+                return;
         }
-
-        if (firstCollisionForThisFrame)
-        {
-            std::unique_lock<std::mutex> lock(sCollidedObjectsMutex);
-            sCollidedObjects.push_back(mPtr.mRef);
-        }
-    }
-
-    void Object::resetCollisions()
-    {
-        std::unique_lock<std::mutex> lock(mPositionMutex);
-        mCollidedWith = ScriptedCollisionType_None;
-    }
-
-    std::vector<const MWWorld::LiveCellRefBase*> Object::consumeCollidedObjects()
-    {
-        std::unique_lock<std::mutex> lock(sCollidedObjectsMutex);
-        auto result = std::move(sCollidedObjects);
-        sCollidedObjects.clear();
-        return result;
     }
 }

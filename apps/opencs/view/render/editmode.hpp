@@ -4,6 +4,7 @@
 #include "../widget/modebutton.hpp"
 
 class QDragEnterEvent;
+class QDragLeaveEvent;
 class QDropEvent;
 class QDragMoveEvent;
 class QPoint;
@@ -30,6 +31,7 @@ namespace CSVRender
 
     protected:
         WorldspaceWidget& getWorldspaceWidget();
+        const WorldspaceWidget& getWorldspaceWidget() const;
 
     public:
         EditMode(WorldspaceWidget* worldspaceWidget, const QIcon& icon, unsigned int mask, const QString& tooltip = "",
@@ -103,6 +105,9 @@ namespace CSVRender
 
         /// Default-implementation: ignored
         void dragMoveEvent(QDragMoveEvent* event) override;
+
+        /// Default-implementation: ignored
+        void dragLeaveEvent(QDragLeaveEvent* event) override;
 
         void mouseMoveEvent(QMouseEvent* event) override;
 

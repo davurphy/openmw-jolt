@@ -6,9 +6,7 @@
 #include <memory>
 
 #include <osg/Matrixd>
-#include <osg/Object>
 #include <osg/Vec3f>
-#include <osg/ref_ptr>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -37,7 +35,7 @@ namespace Resource
         Camera
     };
 
-    struct PhysicsShape : public osg::Object
+    struct PhysicsShape
     {
         CollisionShapePtr mCollisionShape;
         CollisionShapePtr mAvoidCollisionShape;
@@ -61,28 +59,26 @@ namespace Resource
 
         PhysicsShape() = default;
         // Note this is always a shallow copy and the copy will not autodelete underlying vertex data
-        PhysicsShape(const PhysicsShape& other, const osg::CopyOp& copyOp = osg::CopyOp());
-
-        META_Object(Resource, PhysicsShape)
+        PhysicsShape(const PhysicsShape& other);
 
         bool isAnimated() const { return !mAnimatedShapes.empty(); }
     };
 
     // An instance of a PhysicsShape that may have its own unique scaling set on collision shapes.
-    // Vertex data is shallow-copied where possible. A ref_ptr to the original shape is held to keep vertex pointers
+    // Vertex data is shallow-copied where possible. A shared_ptr to the original shape is held to keep vertex pointers
     // intact.
     class PhysicsShapeInstance : public PhysicsShape
     {
     public:
-        explicit PhysicsShapeInstance(osg::ref_ptr<const PhysicsShape> source);
+        explicit PhysicsShapeInstance(std::shared_ptr<const PhysicsShape> source);
 
-        const osg::ref_ptr<const PhysicsShape>& getSource() const { return mSource; }
+        const std::shared_ptr<const PhysicsShape>& getSource() const { return mSource; }
 
     private:
-        osg::ref_ptr<const PhysicsShape> mSource;
+        std::shared_ptr<const PhysicsShape> mSource;
     };
 
-    osg::ref_ptr<PhysicsShapeInstance> makeInstance(osg::ref_ptr<const PhysicsShape> source);
+    std::shared_ptr<PhysicsShapeInstance> makeInstance(std::shared_ptr<const PhysicsShape> source);
 
     struct TriangleMeshShape
     {

@@ -4,6 +4,10 @@
 #include <chrono>
 #include <limits>
 
+#include <osg/BoundingBox>
+#include <osg/Matrixd>
+#include <osg/ref_ptr>
+
 #include <components/debug/debuglog.hpp>
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/detournavigator/debug.hpp>
@@ -20,6 +24,7 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/settings/values.hpp>
+#include <components/terrain/terraingrid.hpp>
 #include <components/vfs/pathutil.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -29,6 +34,7 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwrender/camera.hpp"
 #include "../mwrender/landmanager.hpp"
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
@@ -134,8 +140,18 @@ namespace
 
         if (!model.empty())
             ptr.getClass().insertObject(ptr, model, rotation, physics);
+        else
+            ptr.getClass().insertObjectWithoutModel(ptr);
 
         MWBase::Environment::get().getLuaManager()->objectAddedToScene(ptr);
+    }
+
+    osg::BoundingBox getLocalBounds(const MWPhysics::Object& object)
+    {
+        const JPH::Shape& shape = *object.getShapeInstance()->mCollisionShape;
+        JPH::AABox bounds = shape.GetLocalBounds();
+        bounds.Translate(shape.GetCenterOfMass());
+        return osg::BoundingBox(Misc::Convert::toOsg(bounds.mMin), Misc::Convert::toOsg(bounds.mMax));
     }
 
     void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world, const MWPhysics::PhysicsSystem& physics,
@@ -148,12 +164,10 @@ namespace
             // this point is used to determine the infinite fall cutoff from lowest point in the cell
             if (isInterior)
             {
-                const auto transform = object->getTransform();
-                JPH::AABox aabbBounds = object->getShapeInstance()->mCollisionShape->GetLocalBounds();
-
-                osg::Vec3f aabbMin = Misc::Convert::toOsg(aabbBounds.mMin) * transform;
-
-                lowestPoint = std::min(lowestPoint, static_cast<float>(aabbMin.z()));
+                const osg::BoundingBox bounds = getLocalBounds(*object);
+                const osg::Matrixd transform = object->getTransform();
+                for (unsigned int i = 0; i < 8; ++i)
+                    lowestPoint = std::min(lowestPoint, (bounds.corner(i) * transform).z());
             }
 
             const DetourNavigator::ObjectTransform objectTransform{ ptr.getRefData().getPosition(),
@@ -161,10 +175,11 @@ namespace
 
             if (ptr.getClass().isDoor() && !ptr.getCellRef().getTeleport())
             {
-                JPH::AABox aabbBounds = object->getShapeInstance()->mCollisionShape->GetLocalBounds();
-
-                osg::Vec3f aabbMin = Misc::Convert::toOsg(aabbBounds.mMin);
-                osg::Vec3f aabbMax = Misc::Convert::toOsg(aabbBounds.mMax);
+                const osg::Matrixd transform = object->getTransform();
+                const osg::Vec3d scale = transform.getScale();
+                const osg::BoundingBox bounds = getLocalBounds(*object);
+                const osg::Vec3f aabbMin = osg::componentMultiply(bounds._min, osg::Vec3f(scale));
+                const osg::Vec3f aabbMax = osg::componentMultiply(bounds._max, osg::Vec3f(scale));
 
                 const auto center = (aabbMax + aabbMin) * 0.5f;
 
@@ -173,16 +188,16 @@ namespace
                     ? osg::Vec3f(distanceFromDoor, 0, 0)
                     : osg::Vec3f(0, distanceFromDoor, 0);
 
-                auto transform = object->getTransform();
-                const auto rotation = Misc::Convert::makeQuaternion(ptr.getCellRef().getPosition());
-                transform.setRotate(rotation);
+                const osg::Matrixd closedDoorTransform
+                    = osg::Matrixd::rotate(Misc::Convert::makeOsgQuat(ptr.getCellRef().getPosition()))
+                    * osg::Matrixd::translate(transform.getTrans());
 
-                const auto start = (center + toPoint) * transform;
+                const osg::Vec3f start = (center + toPoint) * closedDoorTransform;
                 const auto startPoint = physics.castRay(start, start - osg::Vec3f(0, 0, 1000), { ptr }, {},
                     MWPhysics::Layers::WORLD | MWPhysics::Layers::HEIGHTMAP | MWPhysics::Layers::WATER);
                 const auto connectionStart = startPoint.mHit ? startPoint.mHitPos : start;
 
-                const auto end = (center - toPoint) * transform;
+                const osg::Vec3f end = (center - toPoint) * closedDoorTransform;
                 const auto endPoint = physics.castRay(end, end - osg::Vec3f(0, 0, 1000), { ptr }, {},
                     MWPhysics::Layers::WORLD | MWPhysics::Layers::HEIGHTMAP | MWPhysics::Layers::WATER);
                 const auto connectionEnd = endPoint.mHit ? endPoint.mHitPos : end;
@@ -373,7 +388,6 @@ namespace MWWorld
                 if (object->getShapeInstance()->mVisualCollisionType == Resource::VisualCollisionType::None)
                     mNavigator.removeObject(DetourNavigator::ObjectId(object), navigatorUpdateGuard);
                 mPhysics->remove(ptr);
-                ptr.mRef->mData.mPhysicsPostponed = false;
             }
             else if (mPhysics->getActor(ptr))
             {
@@ -381,6 +395,8 @@ namespace MWWorld
                 mRendering.removeActorPath(ptr);
                 mPhysics->remove(ptr);
             }
+            else
+                ptr.mRef->mData.mPhysicsPostponed = false;
             MWBase::Environment::get().getLuaManager()->objectRemovedFromScene(ptr);
         }
 
@@ -397,11 +413,11 @@ namespace MWWorld
             mNavigator.removeWater(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
 
         ESM::visit(ESM::VisitOverload{
-                       [&](const ESM::Cell& esmCell) {
-                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(esmCell))
+                       [&](const ESM::Cell& c) {
+                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c))
                                mNavigator.removePathgrid(*pathgrid);
                        },
-                       [&](const ESM4::Cell&) {},
+                       [&](const ESM4::Cell& /*c*/) {},
                    },
             *cell->getCell());
 
@@ -437,7 +453,7 @@ namespace MWWorld
 
         if (cellVariant.isExterior())
         {
-            osg::ref_ptr<const ESMTerrain::LandObject> land = mRendering.getLandManager()->getLand(cellIndex);
+            std::shared_ptr<const ESMTerrain::LandObject> land = mRendering.getLandManager()->getLand(cellIndex);
             const ESM::LandData* data = land ? land->getData(ESM::Land::DATA_VHGT) : nullptr;
             const int verts = ESM::getLandSize(worldspace);
             const int worldsize = ESM::getCellSize(worldspace);
@@ -445,14 +461,13 @@ namespace MWWorld
             if (data)
             {
                 mPhysics->addHeightField(data->getHeights().data(), cellX, cellY, worldsize, verts,
-                    data->getMinHeight(), data->getMaxHeight(), land.get());
+                    data->getMinHeight(), data->getMaxHeight(), std::move(land));
             }
             else if (!ESM::isEsm4Ext(worldspace))
             {
-                static const std::vector<float> defaultHeight(
-                    static_cast<std::size_t>(verts) * static_cast<std::size_t>(verts), ESM::Land::DEFAULT_HEIGHT);
+                static const std::vector<float> defaultHeight(verts * verts, ESM::Land::DEFAULT_HEIGHT);
                 mPhysics->addHeightField(defaultHeight.data(), cellX, cellY, worldsize, verts,
-                    ESM::Land::DEFAULT_HEIGHT, ESM::Land::DEFAULT_HEIGHT, land.get());
+                    ESM::Land::DEFAULT_HEIGHT, ESM::Land::DEFAULT_HEIGHT, std::move(land));
             }
             if (mPhysics->getHeightField(cellX, cellY))
             {
@@ -477,11 +492,11 @@ namespace MWWorld
         }
 
         ESM::visit(ESM::VisitOverload{
-                       [&](const ESM::Cell& esmCell) {
-                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(esmCell))
-                               mNavigator.addPathgrid(esmCell, *pathgrid);
+                       [&](const ESM::Cell& c) {
+                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c))
+                               mNavigator.addPathgrid(c, *pathgrid);
                        },
-                       [&](const ESM4::Cell&) {},
+                       [&](const ESM4::Cell& /*c*/) {},
                    },
             *cell.getCell());
 
@@ -557,7 +572,7 @@ namespace MWWorld
             const osg::Vec2f center = ESM::indexToPosition(
                 ESM::ExteriorCellLocation(currentGridCenter->x(), currentGridCenter->y(), worldspace), true);
             float distance = std::max(std::abs(center.x() - pos.x()), std::abs(center.y() - pos.y()));
-            float cellSize = static_cast<float>(ESM::getCellSize(worldspace));
+            int cellSize = ESM::getCellSize(worldspace);
             const float maxDistance = cellSize / 2 + mCellLoadingThreshold; // 1/2 cell size + threshold
             if (distance <= maxDistance)
                 return *currentGridCenter;
@@ -641,8 +656,11 @@ namespace MWWorld
         mHalfGridSize = halfGridSize;
         mCurrentGridCenter = osg::Vec2i(playerCellX, playerCellY);
         osg::Vec4i newGrid = gridCenterToBounds(mCurrentGridCenter);
-        mRendering.setActiveGrid(newGrid);
+
+        // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
         mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
+        mRendering.setActiveGrid(newGrid);
+
         mPreloader->setTerrain(mRendering.getTerrain());
         if (mRendering.pagingUnlockCache())
             mPreloader->abortTerrainPreloadExcept(nullptr);
@@ -740,8 +758,7 @@ namespace MWWorld
             CellStore& cell = mWorld.getWorldModel().getExterior(
                 ESM::ExteriorCellLocation(it->mData.mX, it->mData.mY, ESM::Cell::sDefaultWorldspaceId));
             const osg::Vec3f position
-                = osg::Vec3f(static_cast<float>(it->mData.mX) + 0.5f, static_cast<float>(it->mData.mY) + 0.5f, 0.0f)
-                * Constants::CellSizeInUnits;
+                = osg::Vec3f(it->mData.mX + 0.5f, it->mData.mY + 0.5f, 0) * Constants::CellSizeInUnits;
             const osg::Vec2i cellPosition(it->mData.mX, it->mData.mY);
 
             const DetourNavigator::CellGridBounds cellGridBounds{
@@ -846,8 +863,7 @@ namespace MWWorld
         mHalfGridSize = cell.getCell()->isEsm4() ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
         mCurrentCell = &cell;
 
-        const bool isExterior = cell.isExterior();
-        mRendering.enableTerrain(isExterior, cell.getCell()->getWorldSpace());
+        mRendering.enableTerrain(cell.isExterior(), cell.getCell()->getWorldSpace());
 
         MWWorld::Ptr old = mWorld.getPlayerPtr();
         mWorld.getPlayer().setCell(&cell);
@@ -855,17 +871,15 @@ namespace MWWorld
         MWWorld::Ptr player = mWorld.getPlayerPtr();
         mRendering.updatePlayerPtr(player);
 
+        // The player is loaded before the scene and by default it is grounded, with the scene fully loaded,
+        // we validate and correct this. Only run once, during initial cell load.
         if (old.mCell == &cell)
         {
-            // We can optimize physics collisions when rapidly changing dataset (such as interior load)
-            // NOTE: for exteriors we call optimize in changeToExteriorCell
-            if (!isExterior)
-            {
+            // Bodies are added one by one while loading, so optimize the collision tree before using it.
+            // For exteriors this is done in changeToExteriorCell.
+            if (!cell.isExterior())
                 mPhysics->optimize();
-            }
 
-            // The player is loaded before the scene and by default it is grounded, with the scene fully loaded,
-            // we validate and correct this. Only run once, during initial cell load.
             mPhysics->traceDown(player, player.getRefData().getPosition().asVec3(), 10.f);
         }
 
@@ -908,19 +922,17 @@ namespace MWWorld
             rendering.getTerrain(), rendering.getLandManager());
         mPreloader->setWorkQueue(mRendering.getWorkQueue());
         mPreloader->setExpiryDelay(Settings::cells().mPreloadCellExpiryDelay);
-        const int minCacheSize = Settings::cells().mPreloadCellCacheMin;
-        const int maxCacheSize = Settings::cells().mPreloadCellCacheMax;
-        mPreloader->setMinCacheSize(minCacheSize > 0 ? static_cast<std::size_t>(minCacheSize) : std::size_t{ 0 });
-        mPreloader->setMaxCacheSize(maxCacheSize > 0 ? static_cast<std::size_t>(maxCacheSize) : std::size_t{ 0 });
+        mPreloader->setMinCacheSize(Settings::cells().mPreloadCellCacheMin);
+        mPreloader->setMaxCacheSize(Settings::cells().mPreloadCellCacheMax);
         mPreloader->setPreloadInstances(Settings::cells().mPreloadInstances);
     }
 
     Scene::~Scene()
     {
-        for (const osg::ref_ptr<SceneUtil::WorkItem>& v : mWorkItems)
+        for (const std::shared_ptr<SceneUtil::WorkItem>& v : mWorkItems)
             v->abort();
 
-        for (const osg::ref_ptr<SceneUtil::WorkItem>& v : mWorkItems)
+        for (const std::shared_ptr<SceneUtil::WorkItem>& v : mWorkItems)
             v->waitTillDone();
     }
 
@@ -958,6 +970,8 @@ namespace MWWorld
         }
 
         Log(Debug::Info) << "Changing to interior";
+
+        MWBase::Environment::get().getSoundManager()->resetAcousticSpace();
 
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
 
@@ -1007,6 +1021,9 @@ namespace MWWorld
 
         if (changeEvent)
             MWBase::Environment::get().getWindowManager()->fadeScreenOut(0.5);
+
+        MWBase::Environment::get().getSoundManager()->resetAcousticSpace();
+
         CellStore& current = mWorld.getWorldModel().getCell(extCellId);
 
         const osg::Vec2i cellIndex(current.getCell()->getGridX(), current.getCell()->getGridY());
@@ -1134,10 +1151,9 @@ namespace MWWorld
         if (mRendering.getResourceSystem()->getSceneManager()->checkLoaded(meshPath, mRendering.getReferenceTime()))
             return;
 
-        osg::ref_ptr<PreloadMeshItem> item(
-            new PreloadMeshItem(meshPath, mRendering.getResourceSystem()->getSceneManager()));
+        auto item = std::make_shared<PreloadMeshItem>(meshPath, mRendering.getResourceSystem()->getSceneManager());
         mRendering.getWorkQueue()->addWorkItem(item);
-        const auto isDone = [](const osg::ref_ptr<SceneUtil::WorkItem>& v) { return v->isDone(); };
+        const auto isDone = [](const std::shared_ptr<SceneUtil::WorkItem>& v) { return v->isDone(); };
         mWorkItems.erase(std::remove_if(mWorkItems.begin(), mWorkItems.end(), isDone), mWorkItems.end());
         mWorkItems.emplace_back(std::move(item));
     }
@@ -1154,8 +1170,12 @@ namespace MWWorld
         osg::Vec3f predictedPos = playerPos + moved / dt * mPredictionTime;
 
         if (mCurrentCell->isExterior())
-            exteriorPositions.push_back(PositionCellGrid{
-                predictedPos, gridCenterToBounds(getNewGridCenter(predictedPos, &mCurrentGridCenter)) });
+        {
+            const MWRender::Camera& camera = *mRendering.getCamera();
+            exteriorPositions = terrainPreloadPositions(predictedPos, playerPos, camera.getPosition(),
+                camera.getMode() == MWRender::Camera::Mode::Static,
+                gridCenterToBounds(getNewGridCenter(predictedPos, nullptr)), mCurrentCell->getCell()->getWorldSpace());
+        }
 
         mLastPlayerPos = playerPos;
 
@@ -1197,15 +1217,9 @@ namespace MWWorld
 
             if (sqrDistToPlayer < mPreloadDistance * mPreloadDistance)
             {
-                try
-                {
-                    preloadCellWithSurroundings(mWorld.getWorldModel().getCell(door.getCellRef().getDestCell()));
-                }
-                catch (const std::exception& e)
-                {
-                    Log(Debug::Warning) << "Failed to schedule preload for door " << door.toString() << ": "
-                                        << e.what();
-                }
+                CellStore* dest = mWorld.getWorldModel().findCell(door.getCellRef().getDestCell());
+                if (dest != nullptr)
+                    preloadCellWithSurroundings(*dest);
             }
         }
     }
@@ -1222,7 +1236,7 @@ namespace MWWorld
         cellY = mCurrentGridCenter.y();
         ESM::RefId extWorldspace = mWorld.getCurrentWorldspace();
 
-        float cellSize = static_cast<float>(ESM::getCellSize(extWorldspace));
+        int cellSize = ESM::getCellSize(extWorldspace);
 
         for (int dx = -halfGridSizePlusOne; dx <= halfGridSizePlusOne; ++dx)
         {
@@ -1269,13 +1283,12 @@ namespace MWWorld
         const std::size_t leftCapacity = mPreloader->getMaxCacheSize() - mPreloader->getCacheSize();
         if (cells.size() > leftCapacity)
         {
-            static bool logged = [&] {
+            [[maybe_unused]] static const bool logged = [&] {
                 Log(Debug::Warning) << "Not enough cell preloader cache capacity to preload exterior cells, consider "
                                        "increasing \"preload cell cache max\" up to "
                                     << (mPreloader->getCacheSize() + cells.size());
                 return true;
             }();
-            (void)logged;
             cells.resize(leftCapacity);
         }
 
@@ -1292,10 +1305,15 @@ namespace MWWorld
 
     void Scene::preloadTerrain(const osg::Vec3f& pos, ESM::RefId worldspace, bool sync)
     {
+        if (mRendering.getTerrain()->getWorldspace() != worldspace)
+            throw std::runtime_error("preloadTerrain can only work with the current exterior worldspace");
+
         ESM::ExteriorCellLocation cellPos = ESM::positionToExteriorCellLocation(pos.x(), pos.y(), worldspace);
-        const PositionCellGrid position{ pos, gridCenterToBounds({ cellPos.mX, cellPos.mY }) };
-        mPreloader->abortTerrainPreloadExcept(&position);
-        mPreloader->setTerrainPreloadPositions(std::span(&position, 1));
+        // Teleports preload their destination alone.
+        const std::vector<PositionCellGrid> positions = terrainPreloadPositions(
+            pos, pos, osg::Vec3f(), false, gridCenterToBounds({ cellPos.mX, cellPos.mY }), worldspace);
+        mPreloader->abortTerrainPreloadExcept(&positions.front());
+        mPreloader->setTerrainPreloadPositions(positions);
         if (!sync)
             return;
 
@@ -1368,7 +1386,7 @@ namespace MWWorld
         }
     }
 
-    void Scene::reportStats(unsigned int frameNumber, osg::Stats& stats) const
+    void Scene::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
     {
         mPreloader->reportStats(frameNumber, stats);
     }

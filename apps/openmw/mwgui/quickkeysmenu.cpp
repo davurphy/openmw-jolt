@@ -20,6 +20,7 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
+#include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
@@ -323,11 +324,8 @@ namespace MWGui
         const ESM::MagicEffect* effect
             = esmStore.get<ESM::MagicEffect>().find(spell->mEffects.mList.front().mData.mEffectID);
 
-        std::string path = effect->mIcon;
-        std::replace(path.begin(), path.end(), '/', '\\');
-        path.insert(path.rfind('\\') + 1, "b_");
-        const VFS::Path::Normalized iconPath = Misc::ResourceHelpers::correctIconPath(
-            VFS::Path::toNormalized(path), *MWBase::Environment::get().getResourceSystem()->getVFS());
+        const VFS::Path::Normalized iconPath = Misc::ResourceHelpers::correctBigIconPath(
+            effect->mIcon.getNormalized(), *MWBase::Environment::get().getResourceSystem()->getVFS());
 
         float scale = 1.f;
         MyGUI::ITexture* texture
@@ -460,6 +458,10 @@ namespace MWGui
         }
         else if (key->type == ESM::QuickKeys::Type::HandToHand)
         {
+            MWWorld::ConstContainerStoreIterator weapon = store.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
+            if (weapon != store.end())
+                MWBase::Environment::get().getSoundManager()->playSound3D(
+                    player, weapon->getClass().getDownSoundId(*weapon), 1.f, 1.f);
             store.unequipSlot(MWWorld::InventoryStore::Slot_CarriedRight);
             MWBase::Environment::get().getWorld()->getPlayer().setDrawState(MWMechanics::DrawState::Weapon);
         }

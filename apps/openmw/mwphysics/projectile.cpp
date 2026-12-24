@@ -115,8 +115,9 @@ namespace MWPhysics
         if (!isActive())
             return;
 
-        osg::Vec3f mHitPointWorld = Misc::Convert::toOsg(inManifold.mBaseOffset);
-        osg::Vec3f mHitNormalWorld = Misc::Convert::toOsg(inManifold.mWorldSpaceNormal);
+        // The manifold normal points into the other body, the hit normal has to point out of its surface.
+        const osg::Vec3f hitPointWorld = Misc::Convert::toOsg(inManifold.GetWorldSpaceContactPointOn2(0));
+        const osg::Vec3f hitNormalWorld = Misc::Convert::toOsg(-inManifold.mWorldSpaceNormal);
 
         // If hit projectile, set that projectile as hit with me early at same hit point in world
         // Otherwise if water, we want to set the hit water flag
@@ -126,7 +127,7 @@ namespace MWPhysics
             {
                 Projectile* target = Misc::Convert::toPointerFromUserData<Projectile>(withBody.GetUserData());
                 if (target)
-                    target->hit(getPhysicsBody(), mHitPointWorld, mHitNormalWorld);
+                    target->hit(getPhysicsBody(), hitPointWorld, hitNormalWorld);
                 break;
             }
             case Layers::WATER:
@@ -137,7 +138,7 @@ namespace MWPhysics
         }
 
         // Register hit of the target
-        hit(withBody.GetID(), mHitPointWorld, mHitNormalWorld);
+        hit(withBody.GetID(), hitPointWorld, hitNormalWorld);
     }
 
     void Projectile::setVelocity(osg::Vec3f velocity)

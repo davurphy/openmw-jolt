@@ -27,6 +27,7 @@
 #include "stepper.hpp"
 #include "trace.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -196,15 +197,10 @@ namespace MWPhysics
         // Now that we have the effective movement vector, apply wind forces to it
         if (worldData.mIsInStorm && velocity.length() > 0)
         {
-            osg::Vec3f stormDirection = worldData.mStormDirection;
-            float angleDegrees = osg::RadiansToDegrees(
-                std::acos(stormDirection * velocity / (stormDirection.length() * velocity.length())));
-            static const float fStromWalkMult = MWBase::Environment::get()
-                                                    .getESMStore()
-                                                    ->get<ESM::GameSetting>()
-                                                    .find("fStromWalkMult")
-                                                    ->mValue.getFloat();
-            velocity *= 1.f - (fStromWalkMult * (angleDegrees / 180.f));
+            const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+            const float fStromWalkMult = store.get<ESM::GameSetting>().find("fStromWalkMult")->mValue.getFloat();
+            const float angleCos = worldData.mStormDirection * velocity / velocity.length();
+            velocity *= 1.f + fStromWalkMult * angleCos;
         }
 
         Stepper stepper(physicsSystem, actor.mPhysicsBody);
@@ -414,7 +410,8 @@ namespace MWPhysics
                 {
                     isOnGround = true;
                     isOnSlope = !isWalkableSlope(tracer.mPlaneNormal);
-                    actor.mStandingOn = tracer.mHitObject->GetID();
+                    if (!actor.mFlying)
+                        actor.mStandingOn = tracer.mHitObject->GetID();
 
                     if (tracer.mHitObject->GetObjectLayer() == Layers::WATER)
                         actor.mWalkingOnWater = true;
@@ -454,15 +451,17 @@ namespace MWPhysics
             actor.mInertia = osg::Vec3f(0.f, 0.f, 0.f);
         else
         {
-            actor.mInertia.z() -= time * Constants::GravityConst * Constants::UnitsPerMeter;
+            actor.mInertia.z() -= time * Constants::GravityUnits;
             if (actor.mInertia.z() < 0)
                 actor.mInertia.z() *= actor.mSlowFall;
+            actor.mInertia.z() = std::max(actor.mInertia.z(), Constants::MaxFallSpeed);
             if (actor.mSlowFall < 1.f)
             {
                 actor.mInertia.x() *= actor.mSlowFall;
                 actor.mInertia.y() *= actor.mSlowFall;
             }
         }
+
         actor.mIsOnGround = isOnGround;
         actor.mIsOnSlope = isOnSlope;
 

@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018, 2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -66,8 +69,8 @@ void ESM4::Ingredient::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("DATA"):
             {
-                // if (reader.esmVersion() == ESM::VER_094 || reader.esmVersion() == ESM::VER_170)
-                if (subHdr.dataSize == 8) // FO3 is size 4 even though VER_094
+                // if (format == ESM::GameFormat::TES5)
+                if (subHdr.dataSize == 8) // FO3 is size 4
                     reader.get(mData);
                 else
                     reader.get(mData.weight);

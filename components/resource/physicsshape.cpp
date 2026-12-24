@@ -10,9 +10,8 @@
 
 namespace Resource
 {
-    PhysicsShape::PhysicsShape(const PhysicsShape& other, const osg::CopyOp& copyOp)
-        : Object(other, copyOp)
-        , mCollisionShape(other.mCollisionShape)
+    PhysicsShape::PhysicsShape(const PhysicsShape& other)
+        : mCollisionShape(other.mCollisionShape)
         , mAvoidCollisionShape(other.mAvoidCollisionShape)
         , mCollisionBox(other.mCollisionBox)
         , mAnimatedShapes(other.mAnimatedShapes)
@@ -23,12 +22,12 @@ namespace Resource
     {
     }
 
-    osg::ref_ptr<PhysicsShapeInstance> makeInstance(osg::ref_ptr<const PhysicsShape> source)
+    std::shared_ptr<PhysicsShapeInstance> makeInstance(std::shared_ptr<const PhysicsShape> source)
     {
-        return { new PhysicsShapeInstance(std::move(source)) };
+        return std::make_shared<PhysicsShapeInstance>(std::move(source));
     }
 
-    PhysicsShapeInstance::PhysicsShapeInstance(osg::ref_ptr<const PhysicsShape> source)
+    PhysicsShapeInstance::PhysicsShapeInstance(std::shared_ptr<const PhysicsShape> source)
         : PhysicsShape(*source)
         , mSource(std::move(source))
     {

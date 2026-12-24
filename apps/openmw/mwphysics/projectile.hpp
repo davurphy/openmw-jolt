@@ -47,6 +47,7 @@ namespace MWPhysics
         bool isValidTarget(const JPH::BodyID target) const;
 
         osg::Vec3f getHitPosition() const { return mHitPosition; }
+        osg::Vec3f getHitNormal() const { return mHitNormal; }
 
         void onContactAdded(const JPH::Body& withBody, const JPH::ContactManifold& inManifold,
             JPH::ContactSettings& ioSettings) override;

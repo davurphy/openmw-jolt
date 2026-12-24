@@ -25,14 +25,14 @@
 namespace MWPhysics
 {
 
-    Actor::Actor(const MWWorld::Ptr& ptr, const Resource::PhysicsShape* shape, PhysicsTaskScheduler* scheduler,
+    Actor::Actor(const MWWorld::Ptr& ptr, const Resource::PhysicsShape& shape, PhysicsTaskScheduler* scheduler,
         bool canWaterWalk, DetourNavigator::CollisionShapeType collisionShapeType)
         : PtrHolder(ptr, ptr.getRefData().getPosition().asVec3())
         , mStandingOnPtr(nullptr)
         , mCanWaterWalk(canWaterWalk)
         , mWalkingOnWater(false)
-        , mMeshTranslation(shape->mCollisionBox.mCenter)
-        , mOriginalHalfExtents(shape->mCollisionBox.mExtents)
+        , mMeshTranslation(shape.mCollisionBox.mCenter)
+        , mOriginalHalfExtents(shape.mCollisionBox.mExtents)
         , mScale({ 1.0f, 1.0f, 1.0f })
         , mStuckFrames(0)
         , mLastStuckPosition{ 0, 0, 0 }
@@ -49,9 +49,9 @@ namespace MWPhysics
         // (NPCs have bodyparts and use a different approach)
         if (!ptr.getClass().isNpc() && mOriginalHalfExtents.length2() == 0.f)
         {
-            if (shape->mCollisionShape)
+            if (shape.mCollisionShape)
             {
-                auto shapeRef = shape->mCollisionShape;
+                auto shapeRef = shape.mCollisionShape;
                 JPH::AABox bounds = shapeRef->GetLocalBounds();
                 osg::Vec3f min = osg::Vec3f(bounds.mMin.GetX(), bounds.mMin.GetY(), bounds.mMin.GetZ());
                 osg::Vec3f max = osg::Vec3f(bounds.mMax.GetX(), bounds.mMax.GetY(), bounds.mMax.GetZ());
@@ -68,8 +68,11 @@ namespace MWPhysics
                                   << ptr.getCellRef().getRefId() << "\".";
         }
 
-        if ((mMeshTranslation.x() == 0.0 && mMeshTranslation.y() == 0.0)
-            && std::fabs(mOriginalHalfExtents.x() - mOriginalHalfExtents.y()) < 2.2)
+        float extRatio = 0.f;
+        if (mOriginalHalfExtents.y() != 0.f)
+            extRatio = mOriginalHalfExtents.x() / mOriginalHalfExtents.y();
+
+        if (mMeshTranslation.x() == 0.0 && mMeshTranslation.y() == 0.0 && extRatio >= 1.f / 1.1f && extRatio <= 1.1f)
         {
             switch (collisionShapeType)
             {

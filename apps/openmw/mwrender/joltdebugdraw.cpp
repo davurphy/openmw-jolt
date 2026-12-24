@@ -3,11 +3,11 @@
 
 #include <osg/Geometry>
 #include <osg/Group>
-#include <osg/Material>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/convert.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/material.hpp>
 #include <osg/PolygonMode>
 #include <osg/PolygonOffset>
 #include <osg/ShapeDrawable>
@@ -26,11 +26,11 @@ using namespace JPH;
 namespace MWRender
 {
     JoltDebugDrawer::JoltDebugDrawer(
-        osg::ref_ptr<osg::Group> parentNode, JPH::PhysicsSystem* physicsSystem, int debugMode)
+        osg::ref_ptr<osg::Group> parentNode, JPH::PhysicsSystem* physicsSystem, bool enabled)
         : mParentNode(std::move(parentNode))
         , mPhysicsSystem(physicsSystem)
     {
-        JoltDebugDrawer::setDebugMode(debugMode);
+        JoltDebugDrawer::setDebugMode(enabled);
 
         JPH::DebugRenderer::Initialize();
 
@@ -78,6 +78,9 @@ namespace MWRender
             mTrisGeometry->setUseDisplayList(false);
             mTrisGeometry->setVertexArray(mTrisVertices);
             mTrisGeometry->setDataVariance(osg::Object::DYNAMIC);
+            osg::ref_ptr<osg::Vec4Array> triColors = new osg::Vec4Array;
+            triColors->push_back({ 1, 1, 1, 1 });
+            mTrisGeometry->setColorArray(triColors, osg::Array::BIND_OVERALL);
             mTrisGeometry->addPrimitiveSet(mTrisDrawArrays);
 
             mParentNode->addChild(mLinesGeometry);
@@ -88,8 +91,8 @@ namespace MWRender
                 osg::StateAttribute::ON);
             stateSet->setAttributeAndModes(new osg::PolygonOffset(
                 SceneUtil::AutoDepth::isReversed() ? 1.0f : -1.0f, SceneUtil::AutoDepth::isReversed() ? 1.0f : -1.0f));
-            osg::ref_ptr<osg::Material> material = new osg::Material;
-            material->setColorMode(osg::Material::AMBIENT_AND_DIFFUSE);
+            osg::ref_ptr<SceneUtil::Material> material
+                = new SceneUtil::Material({ .mVertexColorMode = SceneUtil::VertexColorModes::AmbientAndDiffuse });
             stateSet->setAttribute(material);
             mLinesGeometry->setStateSet(stateSet);
             mTrisGeometry->setStateSet(stateSet);
@@ -180,19 +183,14 @@ namespace MWRender
         }
     }
 
-    void JoltDebugDrawer::setDebugMode(int isOn)
+    void JoltDebugDrawer::setDebugMode(bool enabled)
     {
-        mDebugOn = (isOn != 0);
+        mDebugOn = enabled;
 
         if (!mDebugOn)
             destroyGeometry();
         else
             createGeometry();
-    }
-
-    int JoltDebugDrawer::getDebugMode() const
-    {
-        return mDebugOn;
     }
 
     void JoltDebugDrawer::DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor)
@@ -247,7 +245,10 @@ namespace MWRender
             }
         }
 
+        osg::ref_ptr<osg::Vec4Array> colors = new osg::Vec4Array;
+        colors->push_back({ 1, 1, 1, 1 });
         primitive->mGeometry->setVertexArray(vertices.get());
+        primitive->mGeometry->setColorArray(colors, osg::Array::BIND_OVERALL);
         primitive->mGeometry->addPrimitiveSet(indices.get());
         primitive->mGeometry->setUseDisplayList(false);
         primitive->mGeometry->setDataVariance(osg::Object::STATIC);
@@ -291,7 +292,10 @@ namespace MWRender
             (*indices)[static_cast<std::size_t>(i)] = inIndices[i];
         }
 
+        osg::ref_ptr<osg::Vec4Array> colors = new osg::Vec4Array;
+        colors->push_back({ 1, 1, 1, 1 });
         primitive->mGeometry->setVertexArray(vertices.get());
+        primitive->mGeometry->setColorArray(colors, osg::Array::BIND_OVERALL);
         primitive->mGeometry->addPrimitiveSet(indices.get());
         primitive->mGeometry->setUseDisplayList(false);
         primitive->mGeometry->setDataVariance(osg::Object::STATIC);

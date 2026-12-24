@@ -1,4 +1,4 @@
-﻿#include "worldspacedata.hpp"
+#include "worldspacedata.hpp"
 
 #include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
@@ -146,7 +146,7 @@ namespace NavMeshTool
                 if (cellRef.mType != ESM::REC_STAT)
                     model = Misc::ResourceHelpers::correctActorModelPath(model, &vfs);
 
-                osg::ref_ptr<const Resource::PhysicsShape> shape = [&] {
+                std::shared_ptr<const Resource::PhysicsShape> shape = [&] {
                     try
                     {
                         return physicsShapeManager.getShape(Misc::ResourceHelpers::correctMeshPath(model));
@@ -155,14 +155,14 @@ namespace NavMeshTool
                     {
                         Log(Debug::Warning) << "Failed to load cell ref \"" << cellRef.mRefId << "\" model \"" << model
                                             << "\": " << e.what();
-                        return osg::ref_ptr<const Resource::PhysicsShape>();
+                        return std::shared_ptr<const Resource::PhysicsShape>();
                     }
                 }();
 
                 if (shape == nullptr || shape->mCollisionShape == nullptr)
                     continue;
 
-                osg::ref_ptr<Resource::PhysicsShapeInstance> shapeInstance(
+                std::shared_ptr<Resource::PhysicsShapeInstance> shapeInstance(
                     new Resource::PhysicsShapeInstance(std::move(shape)));
 
                 switch (cellRef.mType)
@@ -336,7 +336,7 @@ namespace NavMeshTool
 
     WorldspaceData::WorldspaceData(ESM::RefId worldspace, const DetourNavigator::RecastSettings& settings)
         : mWorldspace(worldspace)
-        , mTileCachedRecastMeshManager(std::make_unique<TileCachedRecastMeshManager>(settings))
+        , mTilesData(std::make_shared<TilesData>(settings))
     {
         mAabb.mMin = JPH::Vec3(0, 0, 0);
         mAabb.mMax = JPH::Vec3(0, 0, 0);
@@ -393,7 +393,7 @@ namespace NavMeshTool
             serializeToStderr(ExpectedCells{ static_cast<std::uint64_t>(cells.size()) });
 
         WorldspaceData data(worldspace, settings.mRecast);
-        TileCachedRecastMeshManager& manager = *data.mTileCachedRecastMeshManager;
+        TileCachedRecastMeshManager& manager = data.mTilesData->mTileCachedRecastMeshManager;
 
         const auto guard = manager.makeUpdateGuard();
 
@@ -411,7 +411,7 @@ namespace NavMeshTool
                               << cells.size() << ") \"" << cell.getDescription() << "\"";
 
             const osg::Vec2i cellPosition(cell.mData.mX, cell.mData.mY);
-            const std::size_t cellObjectsBegin = data.mObjects.size();
+            const std::size_t cellObjectsBegin = data.mTilesData->mObjects.size();
 
             if (exterior)
             {
@@ -419,7 +419,7 @@ namespace NavMeshTool
                     = std::lower_bound(esmData.mLands.begin(), esmData.mLands.end(), cellPosition, LessByXY{});
                 const auto [heightfieldShape, minHeight, maxHeight]
                     = makeHeightfieldShape(it == esmData.mLands.end() ? std::optional<ESM::Land>() : *it, cellPosition,
-                        data.mHeightfields, data.mLandData);
+                        data.mTilesData->mHeightfields, data.mTilesData->mLandData);
 
                 mergeOrAssign(getAabb(cellPosition, minHeight, maxHeight), data.mAabb, data.mAabbInitialized);
 
@@ -468,7 +468,7 @@ namespace NavMeshTool
                                 makeAddObjectErrorMessage(avoidObjectId, DetourNavigator::AreaType_null, avoidShape));
                     }
 
-                    data.mObjects.emplace_back(std::move(object));
+                    data.mTilesData->mObjects.emplace_back(std::move(object));
                 });
 
             if (writeBinaryLog)
@@ -476,7 +476,7 @@ namespace NavMeshTool
 
             Log(Debug::Info) << "Processed " << (exterior ? "exterior" : "interior") << " cell (" << (i + 1) << "/"
                              << cells.size() << ") " << cell.getDescription() << " with "
-                             << (data.mObjects.size() - cellObjectsBegin) << " objects";
+                             << (data.mTilesData->mObjects.size() - cellObjectsBegin) << " objects";
         }
 
         const std::map<osg::Vec2i, DetourNavigator::ChangeType> changedTiles = manager.takeChangedTiles(guard.get());
@@ -487,8 +487,8 @@ namespace NavMeshTool
         data.mTiles.reserve(changedTiles.size());
         std::ranges::transform(changedTiles, std::back_inserter(data.mTiles), [](const auto& v) { return v.first; });
 
-        Log(Debug::Info) << "Processed " << cells.size() << " cells, added " << data.mObjects.size() << " objects and "
-                         << data.mHeightfields.size() << " height fields";
+        Log(Debug::Info) << "Processed " << cells.size() << " cells, added " << data.mTilesData->mObjects.size()
+                         << " objects and " << data.mTilesData->mHeightfields.size() << " height fields";
 
         return data;
     }

@@ -16,13 +16,13 @@
 #include "searchstage.hpp"
 
 CSMTools::SearchOperation::SearchOperation(CSMDoc::Document& document)
-    : CSMDoc::Operation(CSMDoc::State_Searching, false)
+    : CSMDoc::Operation(CSMDoc::State_Searching)
 {
     std::vector<CSMWorld::UniversalId::Type> types = CSMWorld::UniversalId::listTypes(
         CSMWorld::UniversalId::Class_RecordList | CSMWorld::UniversalId::Class_ResourceList);
 
-    for (std::vector<CSMWorld::UniversalId::Type>::const_iterator iter(types.begin()); iter != types.end(); ++iter)
-        appendStage(new SearchStage(&dynamic_cast<CSMWorld::IdTableBase&>(*document.getData().getTableModel(*iter))));
+    for (const auto& type : types)
+        appendStage(new SearchStage(&document.getData().getTableModel<CSMWorld::IdTableBase>(type)));
 
     setDefaultSeverity(CSMDoc::Message::Severity_Info);
 }

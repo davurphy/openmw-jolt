@@ -63,8 +63,7 @@ float CSVRender::BrushDraw::getIntersectionHeight(const osg::Vec3d& point)
 
     mParentNode->accept(visitor);
 
-    for (osgUtil::LineSegmentIntersector::Intersections::iterator it = intersector->getIntersections().begin();
-         it != intersector->getIntersections().end(); ++it)
+    for (auto it = intersector->getIntersections().begin(); it != intersector->getIntersections().end(); ++it)
     {
         osgUtil::LineSegmentIntersector::Intersection intersection = *it;
 
@@ -258,8 +257,6 @@ void CSVRender::BrushDraw::update(osg::Vec3d point, int brushSize, CSVWidget::Br
             // buildCustomGeometry
             break;
     }
-
-    mGeometry->getOrCreateStateSet()->setMode(GL_LIGHTING, osg::StateAttribute::OFF);
 
     mBrushDrawNode->addChild(mGeometry);
 }

@@ -57,6 +57,7 @@ namespace MWPhysics
 
         osg::Vec3d getPreviousPosition() const { return mPreviousPosition; }
 
+        /// @param inManifold describes the contact with this object as the first body and the other one as the second.
         virtual void onContactAdded(
             const JPH::Body& withBody, const JPH::ContactManifold& inManifold, JPH::ContactSettings& ioSettings)
         {

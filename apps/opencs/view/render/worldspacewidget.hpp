@@ -17,6 +17,7 @@
 #include "scenewidget.hpp"
 
 class QDragEnterEvent;
+class QDragLeaveEvent;
 class QDragMoveEvent;
 class QDropEvent;
 class QModelIndex;
@@ -166,6 +167,7 @@ namespace CSVRender
         virtual void setEditLock(bool locked);
 
         CSMDoc::Document& getDocument();
+        const CSMDoc::Document& getDocument() const;
 
         /// \param elementMask Elements to be affected by the clear operation
         virtual void clearSelection(int elementMask) = 0;
@@ -273,6 +275,8 @@ namespace CSVRender
 
         void dragMoveEvent(QDragMoveEvent* event) override;
 
+        void dragLeaveEvent(QDragLeaveEvent* event) override;
+
         virtual std::string getStartupInstruction() = 0;
 
         void handleInteraction(InteractionType type, bool activate);
@@ -307,9 +311,7 @@ namespace CSVRender
 
         virtual void runRequest(const std::string& profile);
 
-        void debugProfileDataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight);
-
-        void debugProfileAboutToBeRemoved(const QModelIndex& parent, int start, int end);
+        void updateDebugProfiles();
 
         void editModeChanged(const std::string& id);
 

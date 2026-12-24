@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018, 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -33,6 +36,7 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/path.hpp>
 
 #include "actor.hpp"
 #include "inventory.hpp"
@@ -111,7 +115,7 @@ namespace ESM4
 
         std::string mEditorId;
         std::string mFullName;
-        std::string mModel;
+        ESM::Path mModel;
 
         ESM::FormId mDeathItem;
         std::vector<ESM::FormId> mSpell;
@@ -138,8 +142,8 @@ namespace ESM4
 
         std::vector<InventoryItem> mInventory;
 
-        ESM::FormId mBaseTemplate; // FO3/FONV
-        std::vector<ESM::FormId> mBodyParts; // FO3/FONV
+        ESM::FormId mBaseTemplate; // FO3/FNV
+        std::vector<ESM::FormId> mBodyParts; // FO3/FNV
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;

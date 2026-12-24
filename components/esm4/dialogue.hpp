@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -38,7 +41,7 @@ namespace ESM4
         DTYP_Detection = 4,
         DTYP_Service = 5,
         DTYP_Miscellaneous = 6,
-        // below FO3/FONV
+        // below FO3/FNV
         DTYP_Radio = 7
     };
 }

@@ -64,14 +64,14 @@ int CSMWorld::InfoTableProxyModel::getFirstInfoRow(int currentRow) const
 
     int row = currentRow;
     int column = mInfoColumnIndex;
-    QString info = toLower(mSourceModel->data(mSourceModel->index(row, column)).toString());
+    QString info = toLower(mSourceModel->getData(row, column).toString());
 
     if (mFirstRowCache.contains(info))
     {
         return mFirstRowCache[info];
     }
 
-    while (--row >= 0 && toLower(mSourceModel->data(mSourceModel->index(row, column)).toString()) == info)
+    while (--row >= 0 && toLower(mSourceModel->getData(row, column).toString()) == info)
         ;
     ++row;
 
@@ -81,14 +81,11 @@ int CSMWorld::InfoTableProxyModel::getFirstInfoRow(int currentRow) const
 
 void CSMWorld::InfoTableProxyModel::sourceRowsRemoved(const QModelIndex& /*parent*/, int /*start*/, int /*end*/)
 {
-    refreshFilter();
     mFirstRowCache.clear();
 }
 
 void CSMWorld::InfoTableProxyModel::sourceRowsInserted(const QModelIndex& parent, int /*start*/, int end)
 {
-    refreshFilter();
-
     if (!parent.isValid())
     {
         mFirstRowCache.clear();
@@ -100,8 +97,6 @@ void CSMWorld::InfoTableProxyModel::sourceRowsInserted(const QModelIndex& parent
 
 void CSMWorld::InfoTableProxyModel::sourceDataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight)
 {
-    refreshFilter();
-
     if (mLastAddedSourceRow != -1 && topLeft.row() <= mLastAddedSourceRow && bottomRight.row() >= mLastAddedSourceRow)
     {
         // Now the topic of the last added row is set,

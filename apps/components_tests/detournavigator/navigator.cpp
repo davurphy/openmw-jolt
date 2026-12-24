@@ -81,6 +81,15 @@ namespace
         0, -25, -100, -100, -100, // row 4
     } };
 
+    template <class T, std::size_t size>
+    std::pair<T, T> getMinMaxHeight(const std::array<T, size>& values)
+    {
+        const auto [min, max] = std::minmax_element(values.begin(), values.end());
+        if (*min == *max)
+            return { *min, *min + 1 };
+        return { *min, *max };
+    }
+
     template <std::size_t size>
     std::unique_ptr<JPH::RotatedTranslatedShape> makeSquareHeightfieldTerrainShape(
         const std::array<float, size>& values)
@@ -111,22 +120,21 @@ namespace
     template <std::size_t size>
     HeightfieldSurface makeSquareHeightfieldSurface(const std::array<float, size>& values)
     {
-        const auto [min, max] = std::minmax_element(values.begin(), values.end());
-        const float greater = std::max(std::abs(*min), std::abs(*max));
-        HeightfieldSurface surface;
-        surface.mHeights = values.data();
-        surface.mMinHeight = -greater;
-        surface.mMaxHeight = greater;
-        surface.mSize = static_cast<std::size_t>(std::sqrt(size));
-        return surface;
+        const auto [minHeight, maxHeight] = getMinMaxHeight(values);
+        return HeightfieldSurface{
+            .mHeights = values.data(),
+            .mSize = static_cast<std::size_t>(std::sqrt(size)),
+            .mMinHeight = minHeight,
+            .mMaxHeight = maxHeight,
+        };
     }
 
     template <class T>
-    osg::ref_ptr<const Resource::PhysicsShapeInstance> makePhysicsShapeInstance(std::unique_ptr<T>&& shape)
+    std::shared_ptr<const Resource::PhysicsShapeInstance> makePhysicsShapeInstance(std::unique_ptr<T>&& shape)
     {
-        osg::ref_ptr<Resource::PhysicsShape> physicsShape(new Resource::PhysicsShape);
+        auto physicsShape = std::make_shared<Resource::PhysicsShape>();
         physicsShape->mCollisionShape = std::move(shape).release();
-        return new Resource::PhysicsShapeInstance(physicsShape);
+        return std::make_shared<Resource::PhysicsShapeInstance>(physicsShape);
     }
 
     template <class T>
@@ -139,10 +147,10 @@ namespace
         }
 
         T& shape() const { return static_cast<T&>(*mInstance->mCollisionShape); }
-        const osg::ref_ptr<const Resource::PhysicsShapeInstance>& instance() const { return mInstance; }
+        const std::shared_ptr<const Resource::PhysicsShapeInstance>& instance() const { return mInstance; }
 
     private:
-        osg::ref_ptr<const Resource::PhysicsShapeInstance> mInstance;
+        std::shared_ptr<const Resource::PhysicsShapeInstance> mInstance;
     };
 
     inline osg::Vec3f getHeightfieldShift(
@@ -382,7 +390,7 @@ namespace
 
     TEST_F(DetourNavigatorNavigatorTest, path_should_be_around_avoid_shape)
     {
-        osg::ref_ptr<Resource::PhysicsShape> physicsShape(new Resource::PhysicsShape);
+        auto physicsShape = std::make_shared<Resource::PhysicsShape>();
 
         std::unique_ptr<JPH::RotatedTranslatedShape> shapePtr
             = makeSquareHeightfieldTerrainShape(defaultHeightfieldData);
@@ -399,7 +407,7 @@ namespace
             = makeSquareHeightfieldTerrainShape(heightfieldDataAvoid);
         physicsShape->mAvoidCollisionShape = shapeAvoidPtr.release();
 
-        osg::ref_ptr<const Resource::PhysicsShapeInstance> instance(new Resource::PhysicsShapeInstance(physicsShape));
+        auto instance = std::make_shared<const Resource::PhysicsShapeInstance>(physicsShape);
 
         ASSERT_TRUE(mNavigator->addAgent(mAgentBounds));
         mNavigator->addObject(ObjectId(instance->mCollisionShape.GetPtr()), ObjectShapes(instance, mObjectTransform),
@@ -555,8 +563,8 @@ namespace
         CollisionShapeInstance heightfield(makeSquareHeightfieldTerrainShape(defaultHeightfieldData));
 
         ASSERT_TRUE(mNavigator->addAgent(mAgentBounds));
-        mNavigator->addObject(ObjectId(&heightfield.shape()), ObjectShapes(heightfield.instance(), mObjectTransform),
-            mTransform, nullptr);
+        mNavigator->addObject(
+            ObjectId(&heightfield.shape()), ObjectShapes(heightfield.instance(), mObjectTransform), mTransform, nullptr);
         mNavigator->update(mPlayerPosition, nullptr);
         mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
 
@@ -564,8 +572,8 @@ namespace
         mNavigator->update(mPlayerPosition, nullptr);
         mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
 
-        mNavigator->addObject(ObjectId(&heightfield.shape()), ObjectShapes(heightfield.instance(), mObjectTransform),
-            mTransform, nullptr);
+        mNavigator->addObject(
+            ObjectId(&heightfield.shape()), ObjectShapes(heightfield.instance(), mObjectTransform), mTransform, nullptr);
         mNavigator->update(mPlayerPosition, nullptr);
         mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
 
@@ -1240,6 +1248,74 @@ namespace
         const osg::Vec3f searchAreaHalfExtents(1000, 1000, 1000);
         EXPECT_EQ(findNearestNavMeshPosition(*mNavigator, mAgentBounds, position, searchAreaHalfExtents, Flag_swim),
             std::nullopt);
+    }
+
+    TEST_F(DetourNavigatorNavigatorTest, should_not_post_jobs_for_tiles_outside_processing_range)
+    {
+        CollisionShapeInstance box(std::make_unique<JPH::BoxShape>(JPH::Vec3(20, 20, 100)));
+
+        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3d(100512, 256, 0));
+
+        ASSERT_TRUE(mNavigator->addAgent(mAgentBounds));
+        mNavigator->addObject(
+            ObjectId(&box.shape()), ObjectShapes(box.instance(), mObjectTransform), transform, nullptr);
+        mNavigator->update(mPlayerPosition, nullptr);
+        mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
+
+        EXPECT_EQ(mNavigator->getStats().mUpdater.mPosted, 0);
+    }
+
+    TEST_F(DetourNavigatorNavigatorTest, should_add_jobs_for_tiles_when_they_get_in_range)
+    {
+        CollisionShapeInstance box(std::make_unique<JPH::BoxShape>(JPH::Vec3(20, 20, 100)));
+
+        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3d(100512, 256, 0));
+
+        ASSERT_TRUE(mNavigator->addAgent(mAgentBounds));
+        mNavigator->addObject(
+            ObjectId(&box.shape()), ObjectShapes(box.instance(), mObjectTransform), transform, nullptr);
+        mNavigator->update(mPlayerPosition, nullptr);
+        mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
+
+        EXPECT_EQ(mNavigator->getStats().mUpdater.mPosted, 0);
+
+        mNavigator->update(osg::Vec3f(100512, 256, 0), nullptr);
+        mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
+
+        EXPECT_EQ(mNavigator->getStats().mUpdater.mPosted, 1);
+    }
+
+    TEST_F(DetourNavigatorNavigatorTest, should_handle_lifted_heightfield)
+    {
+        constexpr std::array<float, 5 * 5> heightfieldData{ {
+            1000, 1000, 1000, 1000, 1000, // row 0
+            1000, 1025, 1025, 1025, 1025, // row 1
+            1000, 1025, 1100, 1100, 1100, // row 2
+            1000, 1025, 1100, 1100, 1100, // row 3
+            1000, 1025, 1100, 1100, 1100, // row 4
+        } };
+
+        const HeightfieldSurface surface = makeSquareHeightfieldSurface(heightfieldData);
+        const int cellSize = heightfieldTileSize * static_cast<int>(surface.mSize - 1);
+
+        ASSERT_TRUE(mNavigator->addAgent(mAgentBounds));
+        auto updateGuard = mNavigator->makeUpdateGuard();
+        mNavigator->addHeightfield(mCellPosition, cellSize, surface, updateGuard.get());
+        mNavigator->update(mPlayerPosition, updateGuard.get());
+        updateGuard.reset();
+        mNavigator->wait(WaitConditionType::requiredTilesPresent, &mListener);
+
+        const osg::Vec3f start{ 52, 460, 1001 };
+        const osg::Vec3f end{ 460, 52, 1001 };
+
+        EXPECT_EQ(findPath(*mNavigator, mAgentBounds, start, end, Flag_walk, mAreaCosts, mEndTolerance, {}, mOut),
+            Status::Success);
+
+        EXPECT_THAT(mPath,
+            ElementsAre( //
+                Vec3fEq(56.66664886474609375, 460, 1019.870361328125),
+                Vec3fEq(460, 56.66664886474609375, 1019.870361328125)))
+            << mPath;
     }
 
     struct DetourNavigatorUpdateTest : TestWithParam<std::function<void(Navigator&)>>

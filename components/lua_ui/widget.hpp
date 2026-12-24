@@ -3,16 +3,19 @@
 
 #include <functional>
 #include <map>
+#include <vector>
 
 #include <MyGUI_Widget.h>
 #include <sol/sol.hpp>
 
 #include <components/lua/asyncpackage.hpp>
 
+#include "padding.hpp"
 #include "properties.hpp"
 
 namespace LuaUi
 {
+    class ResourceManager;
     /*
      * extends MyGUI::Widget and its child classes
      * memory ownership is controlled by MyGUI
@@ -21,18 +24,21 @@ namespace LuaUi
     class WidgetExtension
     {
     public:
+        using Warnings = std::vector<std::string>;
         WidgetExtension();
 
         virtual ~WidgetExtension() = default;
 
         // must be called after creating the underlying MyGUI::Widget
-        void initialize(lua_State* lua, MyGUI::Widget* self, bool isRoot);
+        void initialize(lua_State* lua, MyGUI::Widget* self, bool isRoot, bool menu, ResourceManager* resources);
         // must be called after before destroying the underlying MyGUI::Widget
         virtual void deinitialize();
 
         MyGUI::Widget* widget() const { return mWidget; }
 
         bool isRoot() const { return mElementRoot; }
+        bool isMenu() const { return mMenu; }
+        ResourceManager* resourceManager() const { return mResources; }
         WidgetExtension* getParent() const { return mParent; }
         void detachFromParent();
 
@@ -62,6 +68,8 @@ namespace LuaUi
         void clearForced();
 
         virtual void updateCoord();
+        void updateCursors();
+        static void refreshCursor();
 
         const sol::main_table& getLayout() { return mLayout; }
         void setLayout(const sol::table& layout) { mLayout = layout; }
@@ -75,8 +83,11 @@ namespace LuaUi
         virtual MyGUI::IntSize calculateSize() const;
         virtual MyGUI::IntPoint calculatePosition(const MyGUI::IntSize& size) const;
         MyGUI::IntCoord calculateCoord() const;
+        void mouseWheel(MyGUI::Widget*, float, float, float, float);
 
         virtual bool isTextInput() { return false; }
+        bool collectWarnings(Warnings& warnings, int depth, bool generateWarningStrings) const;
+        std::string diagnosticName() const;
 
     protected:
         virtual void initialize();
@@ -87,6 +98,11 @@ namespace LuaUi
         sol::object mouseEvent(LuaUtil::LuaView& view, int left, int top, MyGUI::MouseButton button) const;
 
         MyGUI::IntSize parentSize() const;
+        // Size available for content, i.e., parent size minus padding
+        MyGUI::IntSize getContentSize() const;
+        // Offset of content area relative to widget position, i.e., where the content area starts
+        MyGUI::IntPoint getContentOffset() const;
+        MyGUI::Widget* contentWidget() const;
         virtual MyGUI::IntSize childScalingSize() const;
         virtual MyGUI::IntSize templateScalingSize() const;
 
@@ -138,6 +154,10 @@ namespace LuaUi
             }
         }
 
+        bool collectUnusedWarnings(std::vector<std::string>& warnings, bool generateWarningStrings) const;
+
+        virtual const std::vector<std::string_view>& allUsedProperties() const;
+
         bool mForcePosition;
         bool mForceSize;
         // offsets the position and size, used only in C++ widget code
@@ -149,6 +169,7 @@ namespace LuaUi
         // negative position offset as a ratio of this widget's size
         // used in combination with relative coord to align the widget, e. g. center it
         MyGUI::FloatSize mAnchor;
+        Padding mPadding;
 
         bool mPropagateEvents;
         bool mVisible; // used to implement updateVisible
@@ -168,14 +189,23 @@ namespace LuaUi
         WidgetExtension* mParent;
         bool mTemplateChild;
         bool mElementRoot;
+        MyGUI::Widget* mContentWidget;
+        std::string mCursor;
+        bool mMenu = false;
+        ResourceManager* mResources = nullptr;
+        bool mHasCursor;
 
         void attach(WidgetExtension* ext);
         void attachTemplate(WidgetExtension* ext);
+        bool setCursor(const std::string& cursor);
+        void updateCursor();
+        bool setInheritedCursor(const std::string& cursor);
 
         WidgetExtension* findDeep(std::string_view name);
         void findAll(std::string_view flagName, std::vector<WidgetExtension*>& result);
 
         void updateChildrenCoord();
+        void parsePadding();
 
         void keyPress(MyGUI::Widget*, MyGUI::KeyCode, MyGUI::Char);
         void keyRelease(MyGUI::Widget*, MyGUI::KeyCode);

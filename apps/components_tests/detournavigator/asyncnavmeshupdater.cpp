@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include <memory>
 
 #include <components/detournavigator/asyncnavmeshupdater.hpp>
 #include <components/detournavigator/dbrefgeometryobject.hpp>
@@ -38,7 +39,7 @@ namespace
     void addObject(const JPH::BoxShape& shape, TileCachedRecastMeshManager& recastMeshManager)
     {
         const ObjectId id(&shape);
-        osg::ref_ptr<Resource::PhysicsShape> physicsShape(new Resource::PhysicsShape);
+        auto physicsShape = std::make_shared<Resource::PhysicsShape>();
         constexpr VFS::Path::NormalizedView test("test.nif");
         physicsShape->mFileName = test;
         physicsShape->mFileHash = "test_hash";
@@ -47,8 +48,7 @@ namespace
         std::fill(std::begin(objectTransform.mPosition.rot), std::end(objectTransform.mPosition.rot), 0.2f);
         objectTransform.mScale = 3.14f;
         const CollisionShape collisionShape(
-            osg::ref_ptr<Resource::PhysicsShapeInstance>(new Resource::PhysicsShapeInstance(physicsShape)), shape,
-            objectTransform);
+            std::make_shared<Resource::PhysicsShapeInstance>(physicsShape), shape, objectTransform);
         recastMeshManager.addObject(id, collisionShape, osg::Matrixd::identity(), AreaType_ground, nullptr);
     }
 
@@ -86,6 +86,73 @@ namespace
         updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, changedTiles);
         updater.wait(WaitConditionType::allJobsDone, &mListener);
         EXPECT_NE(navMeshCacheItem->lockConst()->getImpl().getTileRefAt(0, 0, 0), 0u);
+        EXPECT_EQ(updater.getStats().mPosted, 1);
+    }
+
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, wait_requires_rebuilt_tile)
+    {
+        struct UnlockOnLoad : Loading::Listener
+        {
+            ScopedUpdateGuard mGuard;
+
+            void loadingOn() override { mGuard.reset(); }
+        };
+
+        mSettings.mMinUpdateInterval = std::chrono::milliseconds(0);
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        addHeightFieldPlane(mRecastMeshManager);
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
+        const auto navMeshCacheItem = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, { { mPlayerTile, ChangeType::add } });
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+        ASSERT_NE(navMeshCacheItem->lockConst()->getImpl().getTileRefAt(0, 0, 0), 0u);
+
+        mRecastMeshManager.removeHeightfield(osg::Vec2i(0, 0), nullptr);
+        mRecastMeshManager.takeChangedTiles(nullptr);
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, { { mPlayerTile, ChangeType::remove } });
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+        ASSERT_EQ(navMeshCacheItem->lockConst()->getImpl().getTileRefAt(0, 0, 0), 0u);
+
+        addHeightFieldPlane(mRecastMeshManager);
+        UnlockOnLoad listener;
+        listener.mGuard = mRecastMeshManager.makeUpdateGuard();
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, { { mPlayerTile, ChangeType::update } });
+        updater.wait(WaitConditionType::requiredTilesPresent, &listener);
+        EXPECT_FALSE(listener.mGuard);
+        EXPECT_NE(navMeshCacheItem->lockConst()->getImpl().getTileRefAt(0, 0, 0), 0u);
+
+        listener.mGuard.reset();
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+    }
+
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, shouldSetProgressRangeToAbsentTilesCloserThanWaitDistance)
+    {
+        struct RecordProgressRange : Loading::Listener
+        {
+            ScopedUpdateGuard mGuard;
+            std::size_t mProgressRange = 0;
+
+            void loadingOn() override { mGuard.reset(); }
+
+            void setProgressRange(std::size_t range) override { mProgressRange = range; }
+        };
+
+        mSettings.mWaitUntilMinDistanceToPlayer = 2;
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
+        const auto navMeshCacheItem = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+        const std::map<TilePosition, ChangeType> changedTiles{
+            { TilePosition(0, 0), ChangeType::add },
+            { TilePosition(1, 0), ChangeType::add },
+            { TilePosition(0, 1), ChangeType::add },
+            { TilePosition(2, 0), ChangeType::add },
+            { TilePosition(1, 1), ChangeType::add },
+        };
+        RecordProgressRange listener;
+        listener.mGuard = mRecastMeshManager.makeUpdateGuard();
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, changedTiles);
+        updater.wait(WaitConditionType::requiredTilesPresent, &listener);
+        EXPECT_EQ(listener.mProgressRange, 3);
     }
 
     TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, repeated_post_should_lead_to_cache_hit)
@@ -383,7 +450,7 @@ namespace
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
         addHeightFieldPlane(mRecastMeshManager);
         mSettings.mEnableWriteRecastMeshToFile = true;
-        const std::filesystem::path dir = TestingOpenMW::outputDirPath("DetourNavigatorAsyncNavMeshUpdaterTest");
+        const std::filesystem::path dir = TestingOpenMW::currentTestDirPath();
         mSettings.mRecastMeshPathPrefix = Files::pathToUnicodeString(dir) + "/";
         Log(Debug::Verbose) << mSettings.mRecastMeshPathPrefix;
         AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
@@ -400,7 +467,7 @@ namespace
         addHeightFieldPlane(mRecastMeshManager);
         mSettings.mEnableWriteRecastMeshToFile = true;
         mSettings.mEnableRecastMeshFileNameRevision = true;
-        const std::filesystem::path dir = TestingOpenMW::outputDirPath("DetourNavigatorAsyncNavMeshUpdaterTest");
+        const std::filesystem::path dir = TestingOpenMW::currentTestDirPath();
         mSettings.mRecastMeshPathPrefix = Files::pathToUnicodeString(dir) + "/";
         Log(Debug::Verbose) << mSettings.mRecastMeshPathPrefix;
         AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
@@ -416,7 +483,7 @@ namespace
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
         addHeightFieldPlane(mRecastMeshManager);
         mSettings.mEnableWriteRecastMeshToFile = true;
-        const std::filesystem::path dir = TestingOpenMW::outputDir() / "absent";
+        const std::filesystem::path dir = TestingOpenMW::currentTestDirPath() / "absent";
         mSettings.mRecastMeshPathPrefix = Files::pathToUnicodeString(dir) + "/";
         Log(Debug::Verbose) << mSettings.mRecastMeshPathPrefix;
         AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
@@ -433,7 +500,7 @@ namespace
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
         addHeightFieldPlane(mRecastMeshManager);
         mSettings.mEnableWriteNavMeshToFile = true;
-        const std::filesystem::path dir = TestingOpenMW::outputDirPath("DetourNavigatorAsyncNavMeshUpdaterTest");
+        const std::filesystem::path dir = TestingOpenMW::currentTestDirPath();
         mSettings.mNavMeshPathPrefix = Files::pathToUnicodeString(dir) + "/";
         Log(Debug::Verbose) << mSettings.mRecastMeshPathPrefix;
         AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
@@ -450,7 +517,7 @@ namespace
         addHeightFieldPlane(mRecastMeshManager);
         mSettings.mEnableWriteNavMeshToFile = true;
         mSettings.mEnableNavMeshFileNameRevision = true;
-        const std::filesystem::path dir = TestingOpenMW::outputDirPath("DetourNavigatorAsyncNavMeshUpdaterTest");
+        const std::filesystem::path dir = TestingOpenMW::currentTestDirPath();
         mSettings.mNavMeshPathPrefix = Files::pathToUnicodeString(dir) + "/";
         Log(Debug::Verbose) << mSettings.mRecastMeshPathPrefix;
         AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
@@ -466,7 +533,7 @@ namespace
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
         addHeightFieldPlane(mRecastMeshManager);
         mSettings.mEnableWriteNavMeshToFile = true;
-        const std::filesystem::path dir = TestingOpenMW::outputDir() / "absent";
+        const std::filesystem::path dir = TestingOpenMW::currentTestDirPath() / "absent";
         mSettings.mNavMeshPathPrefix = Files::pathToUnicodeString(dir) + "/";
         Log(Debug::Verbose) << mSettings.mRecastMeshPathPrefix;
         AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);

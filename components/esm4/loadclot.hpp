@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018-2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -32,6 +35,7 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/path.hpp>
 
 namespace ESM4
 {
@@ -53,18 +57,18 @@ namespace ESM4
 
         std::string mEditorId;
         std::string mFullName;
-        std::string mModelMale;
-        std::string mModelMaleWorld;
-        std::string mModelFemale;
-        std::string mModelFemaleWorld;
+        ESM::Path mModelMale;
+        ESM::Path mModelMaleWorld;
+        ESM::Path mModelFemale;
+        ESM::Path mModelFemaleWorld;
         std::string mIconMale; // texture
         std::string mIconFemale; // texture
 
-        std::string mModel; // FIXME: for OpenCS
+        ESM::Path mModel; // FIXME: for OpenCS
 
         float mBoundRadius;
 
-        std::uint32_t mClothingFlags; // see Armor::ArmorFlags for the values
+        std::uint32_t mClothingFlags; // see Armor::ArmorFlags enums for the values
         ESM::FormId mScriptId;
         std::uint16_t mEnchantmentPoints;
         ESM::FormId mEnchantment;

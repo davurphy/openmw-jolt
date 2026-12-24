@@ -3,6 +3,8 @@
 #include "heightfieldmeshbuilder.hpp"
 #include "recastmeshobject.hpp"
 
+#include <memory>
+
 #include <components/debug/debuglog.hpp>
 #include <components/misc/convert.hpp>
 #include <components/physicshelpers/heightfield.hpp>
@@ -194,7 +196,7 @@ namespace DetourNavigator
     }
 
     void RecastMeshBuilder::addObject(const JPH::Shape& shape, const osg::Matrixd& transform, const AreaType areaType,
-        osg::ref_ptr<const Resource::PhysicsShape> source, const ObjectTransform& objectTransform)
+        std::shared_ptr<const Resource::PhysicsShape> source, const ObjectTransform& objectTransform)
     {
         addObject(shape, transform, areaType);
         mSources.push_back(MeshSource{ std::move(source), objectTransform, areaType });

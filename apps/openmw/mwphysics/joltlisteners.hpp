@@ -50,7 +50,7 @@ namespace MWPhysics
 
             PtrHolder* ptr2 = Misc::Convert::toPointerFromUserData<PtrHolder>(inBody2.GetUserData());
             if (ptr2)
-                ptr2->onContactAdded(inBody1, inManifold, ioSettings);
+                ptr2->onContactAdded(inBody1, inManifold.SwapShapes(), ioSettings);
         }
     };
 }

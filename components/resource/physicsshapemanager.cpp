@@ -132,12 +132,12 @@ namespace Resource
             drawable.accept(functor);
         }
 
-        osg::ref_ptr<PhysicsShape> getShape()
+        std::shared_ptr<PhysicsShape> getShape()
         {
             if (!mTriangleMesh || mTriangleMesh->mTriangleVertices.size() == 0)
-                return osg::ref_ptr<PhysicsShape>();
+                return std::shared_ptr<PhysicsShape>();
 
-            osg::ref_ptr<PhysicsShape> shape(new PhysicsShape);
+            auto shape = std::make_shared<PhysicsShape>();
 
             auto triangleMeshShape = std::make_unique<TriangleMeshShape>(mTriangleMesh.release(), true);
 
@@ -155,7 +155,7 @@ namespace Resource
                 if (createdRef.HasError())
                 {
                     Log(Debug::Error) << "PhysicsShapeManager mesh error: " << createdRef.GetError();
-                    return osg::ref_ptr<PhysicsShape>();
+                    return std::shared_ptr<PhysicsShape>();
                 }
             }
 
@@ -180,7 +180,7 @@ namespace Resource
     PhysicsShapeManager::PhysicsShapeManager(
         const VFS::Manager* vfs, SceneManager* sceneMgr, NifFileManager* nifFileManager, double expiryDelay)
         : ResourceManager(vfs, expiryDelay)
-        , mInstanceCache(new MultiObjectCache)
+        , mInstanceCache(std::make_unique<MultiObjectCache<std::shared_ptr<PhysicsShapeInstance>>>())
         , mSceneManager(sceneMgr)
         , mNifFileManager(nifFileManager)
     {
@@ -188,17 +188,23 @@ namespace Resource
 
     PhysicsShapeManager::~PhysicsShapeManager() = default;
 
-    osg::ref_ptr<const PhysicsShape> PhysicsShapeManager::getShape(VFS::Path::NormalizedView name)
+    std::shared_ptr<const PhysicsShape> PhysicsShapeManager::getShape(VFS::Path::NormalizedView name)
     {
-        if (osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(name))
-            return osg::ref_ptr<PhysicsShape>(static_cast<PhysicsShape*>(obj.get()));
+        if (std::shared_ptr<const PhysicsShape> cached = mCache->getRefFromObjectCache(name))
+            return cached;
 
-        osg::ref_ptr<PhysicsShape> shape;
+        std::shared_ptr<PhysicsShape> shape;
 
-        if (Misc::getFileExtension(name.value()) == "nif")
+        const std::string_view ext = Misc::getFileExtension(name.value());
+        if (ext == "nif")
         {
             NifJolt::JoltNifLoader loader(getVFS());
             shape = loader.load(*mNifFileManager->get(name));
+        }
+        else if (ext == "spt")
+        {
+            // SpeedTree models are drawn as billboards, which have no collision
+            return shape;
         }
         else
         {
@@ -228,7 +234,7 @@ namespace Resource
                 node->accept(visitor);
                 shape = visitor.getShape();
                 if (!shape)
-                    return osg::ref_ptr<PhysicsShape>();
+                    return std::shared_ptr<PhysicsShape>();
             }
 
             if (shape != nullptr)
@@ -243,38 +249,38 @@ namespace Resource
         return shape;
     }
 
-    osg::ref_ptr<PhysicsShapeInstance> PhysicsShapeManager::cacheInstance(VFS::Path::NormalizedView name)
+    std::shared_ptr<PhysicsShapeInstance> PhysicsShapeManager::cacheInstance(VFS::Path::NormalizedView name)
     {
-        osg::ref_ptr<PhysicsShapeInstance> instance = createInstance(name);
+        std::shared_ptr<PhysicsShapeInstance> instance = createInstance(name);
         if (instance != nullptr)
-            mInstanceCache->addEntryToObjectCache(name, instance.get());
+            mInstanceCache->addEntryToObjectCache(name, instance);
         return instance;
     }
 
-    osg::ref_ptr<PhysicsShapeInstance> PhysicsShapeManager::getInstance(VFS::Path::NormalizedView name)
+    std::shared_ptr<PhysicsShapeInstance> PhysicsShapeManager::getInstance(VFS::Path::NormalizedView name)
     {
-        if (osg::ref_ptr<osg::Object> obj = mInstanceCache->takeFromObjectCache(name))
-            return static_cast<PhysicsShapeInstance*>(obj.get());
+        if (std::shared_ptr<PhysicsShapeInstance> cached = mInstanceCache->takeFromObjectCache(name))
+            return cached;
         return createInstance(name);
     }
 
-    osg::ref_ptr<PhysicsShapeInstance> PhysicsShapeManager::createInstance(VFS::Path::NormalizedView name)
+    std::shared_ptr<PhysicsShapeInstance> PhysicsShapeManager::createInstance(VFS::Path::NormalizedView name)
     {
-        if (osg::ref_ptr<const PhysicsShape> shape = getShape(name))
+        if (std::shared_ptr<const PhysicsShape> shape = getShape(name))
             return makeInstance(std::move(shape));
-        return osg::ref_ptr<PhysicsShapeInstance>();
+        return std::shared_ptr<PhysicsShapeInstance>();
     }
 
     void PhysicsShapeManager::updateCache(double referenceTime)
     {
-        ResourceManager::updateCache(referenceTime);
+        ResourceManager<std::shared_ptr<const PhysicsShape>>::updateCache(referenceTime);
 
         mInstanceCache->removeUnreferencedObjectsInCache();
     }
 
     void PhysicsShapeManager::clearCache()
     {
-        ResourceManager::clearCache();
+        ResourceManager<std::shared_ptr<const PhysicsShape>>::clearCache();
 
         mInstanceCache->clear();
     }

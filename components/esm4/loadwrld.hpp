@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2015-2016, 2018-2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -33,7 +36,9 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/gameformat.hpp>
 
+#include "cellcommon.hpp"
 #include "grid.hpp"
 
 namespace ESM4
@@ -67,20 +72,6 @@ namespace ESM4
             // cc9cii: 0x80 == needs water adjustment? Set for WastelandNV
         };
 
-        struct REFRcoord
-        {
-            ESM::FormId formId;
-            std::int16_t unknown1;
-            std::int16_t unknown2;
-        };
-
-        struct RNAMstruct
-        {
-            std::int16_t unknown1;
-            std::int16_t unknown2;
-            std::vector<REFRcoord> refrs;
-        };
-
         // Map size struct, either 16 (old format) or 28 (new format) byte structure
         struct Map
         {
@@ -97,6 +88,7 @@ namespace ESM4
 
         ESM::FormId mId; // from the header
         std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         std::string mFullName;
@@ -116,16 +108,16 @@ namespace ESM4
 
         // ------ TES4 only -----
 
-        std::int32_t mSound; // 0 = no record, 1 = Public, 2 = Dungeon
+        MusicType mMusicType = MusicType::MusicType_Default; // TES4
         std::string mMapFile;
 
         // ------ TES5 only -----
 
         Grid mCenterCell;
-        RNAMstruct mData;
+        std::vector<ESM::FormId> mLargeReferences; // refs kept at full LOD for a longer distance
 
         // ----------------------
-        ESM::FormId mMusic;
+        ESM::FormId mMusic; // FO3/FNV/TES5/FO4
 
         std::uint16_t mParentUseFlags{ 0 };
 

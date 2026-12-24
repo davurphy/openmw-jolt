@@ -1,7 +1,7 @@
 #ifndef OPENMW_MWPHYSICS_HEIGHTFIELD_H
 #define OPENMW_MWPHYSICS_HEIGHTFIELD_H
 
-#include <osg/ref_ptr>
+#include <osg/Vec3f>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyManager.h>
@@ -11,9 +11,9 @@
 #include <memory>
 #include <vector>
 
-namespace osg
+namespace ESMTerrain
 {
-    class Object;
+    class LandObject;
 }
 
 namespace MWPhysics
@@ -24,7 +24,7 @@ namespace MWPhysics
     {
     public:
         HeightField(const float* heights, int x, int y, int size, int verts, float minH, float maxH,
-            const osg::Object* holdObject, PhysicsTaskScheduler* scheduler);
+            std::shared_ptr<const ESMTerrain::LandObject> holdObject, PhysicsTaskScheduler* scheduler);
         ~HeightField();
 
         const osg::Vec3f& getOrigin() const { return mWorldOrigin; }
@@ -33,7 +33,7 @@ namespace MWPhysics
         JPH::Body* mPhysicsBody; // NOTE: memory is managed by Jolt!
         JPH::ShapeRefC mShapeReference;
         osg::Vec3f mWorldOrigin;
-        osg::ref_ptr<const osg::Object> mHoldObject;
+        std::shared_ptr<const ESMTerrain::LandObject> mHoldObject;
 
         PhysicsTaskScheduler* mTaskScheduler;
 

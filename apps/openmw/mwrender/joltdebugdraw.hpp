@@ -26,9 +26,11 @@
 #include <Jolt/Core/Reference.h>
 #include <Jolt/Core/UnorderedMap.h>
 
+#include "../mwphysics/debugdrawer.hpp"
+
 namespace MWRender
 {
-    class JoltDebugDrawer final : public JPH::DebugRenderer
+    class JoltDebugDrawer final : public JPH::DebugRenderer, public MWPhysics::DebugDrawer
     {
     private:
         struct CollisionView
@@ -95,20 +97,16 @@ namespace MWRender
     public:
         JPH_OVERRIDE_NEW_DELETE
 
-        JoltDebugDrawer(osg::ref_ptr<osg::Group> parentNode, JPH::PhysicsSystem* physicsSystem, int debugMode = 1);
+        JoltDebugDrawer(osg::ref_ptr<osg::Group> parentNode, JPH::PhysicsSystem* physicsSystem, bool enabled);
         ~JoltDebugDrawer();
 
-        void step();
+        void step() override;
 
-        void addCollision(const osg::Vec3f& orig, const osg::Vec3f& normal);
+        void addCollision(const osg::Vec3f& orig, const osg::Vec3f& normal) override;
 
         void showCollisions();
 
-        // 0 for off, anything else for on.
-        void setDebugMode(int isOn);
-
-        // 0 for off, anything else for on.
-        int getDebugMode() const;
+        void setDebugMode(bool enabled) override;
 
         // Jolt overrides
         virtual void DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor);

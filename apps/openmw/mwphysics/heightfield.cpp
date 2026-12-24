@@ -1,7 +1,5 @@
 #include <type_traits>
 
-#include <osg/Object>
-
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
@@ -16,8 +14,8 @@
 namespace MWPhysics
 {
     HeightField::HeightField(const float* heights, int x, int y, int size, int verts, float minH, float maxH,
-        const osg::Object* holdObject, PhysicsTaskScheduler* scheduler)
-        : mHoldObject(holdObject)
+        std::shared_ptr<const ESMTerrain::LandObject> holdObject, PhysicsTaskScheduler* scheduler)
+        : mHoldObject(std::move(holdObject))
         , mTaskScheduler(scheduler)
     {
         const float scaling = static_cast<float>(size) / static_cast<float>(verts - 1);
@@ -52,5 +50,6 @@ namespace MWPhysics
     HeightField::~HeightField()
     {
         mTaskScheduler->removeCollisionObject(mPhysicsBody);
+        mTaskScheduler->destroyCollisionObject(mPhysicsBody);
     }
 }

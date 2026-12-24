@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018, 2021 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -94,7 +97,7 @@ void ESM4::Container::load(ESM4::Reader& reader)
             case ESM::fourCC("KSIZ"):
             case ESM::fourCC("KWDA"):
             case ESM::fourCC("ONAM"):
-            case ESM::fourCC("RNAM"): // FONV
+            case ESM::fourCC("RNAM"): // FNV
             case ESM::fourCC("TNAM"):
             case ESM::fourCC("FTYP"): // FO4
             case ESM::fourCC("NTRM"): // FO4

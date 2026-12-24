@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
@@ -14,9 +15,8 @@
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
-#include <osg/Timer>
-
 #include "components/misc/budgetmeasurement.hpp"
+#include "components/misc/framestats.hpp"
 #include "physicssystem.hpp"
 #include "ptrholder.hpp"
 
@@ -30,13 +30,10 @@ namespace Misc
     class Barrier;
 }
 
-namespace MWRender
-{
-    class JoltDebugDrawer;
-}
-
 namespace MWPhysics
 {
+    class DebugDrawer;
+
     enum class LockingPolicy
     {
         NoLocks,
@@ -46,7 +43,7 @@ namespace MWPhysics
     class PhysicsTaskScheduler
     {
     public:
-        PhysicsTaskScheduler(float physicsDt, JPH::PhysicsSystem* physicsSystem, MWRender::JoltDebugDrawer* debugDrawer,
+        PhysicsTaskScheduler(float physicsDt, JPH::PhysicsSystem* physicsSystem, DebugDrawer* debugDrawer,
             JPH::JobSystem* jobSystem);
         ~PhysicsTaskScheduler();
 
@@ -55,8 +52,8 @@ namespace MWPhysics
         /// @param timeAccum accumulated time from previous run to interpolate movements
         /// @param actorsData per actor data needed to compute new positions
         /// @return new position of each actor
-        void applyQueuedMovements(float& timeAccum, std::vector<Simulation>& simulations, osg::Timer_t frameStart,
-            unsigned int frameNumber, osg::Stats& stats);
+        void applyQueuedMovements(float& timeAccum, std::vector<Simulation>& simulations,
+            Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats);
 
         void resetSimulation(const ActorMap& actors);
         void syncSimulation();
@@ -67,6 +64,10 @@ namespace MWPhysics
         JPH::Body* createPhysicsBody(JPH::BodyCreationSettings& settings);
 
         std::shared_mutex& getSimulationMutex() { return mSimulationMutex; }
+
+        // Scripted collisions expire once per render frame, including frames with no physics step.
+        void advanceCollisionFrame() { mCollisionFrame.fetch_add(1, std::memory_order_relaxed); }
+        std::uint32_t getCollisionFrame() const { return mCollisionFrame.load(std::memory_order_relaxed); }
 
         void debugDraw();
         bool getLineOfSight(const std::shared_ptr<Actor>& actor1, const std::shared_ptr<Actor>& actor2);
@@ -82,21 +83,19 @@ namespace MWPhysics
         inline JPH::BodyInterface& getBodyInterface() { return mPhysicsSystem->GetBodyInterface(); }
 
     private:
-        class WorkersSync;
-
         void waitForSimulationBarrier();
         void doSimulation();
         void updateActorsPositions();
         bool hasLineOfSight(const Actor* actor1, const Actor* actor2);
         void refreshLOSCache();
         void updatePtrAabb(const std::shared_ptr<PtrHolder>& ptr);
-        void updateStats(osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats);
+        void updateStats(Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats);
         std::tuple<unsigned, float> calculateStepConfig(float timeAccum) const;
         void afterPreStep();
         void afterPostStep();
         void afterPostSim();
-        void prepareWork(float& timeAccum, std::vector<Simulation>& simulations, osg::Timer_t frameStart,
-            unsigned int frameNumber, osg::Stats& stats);
+        void prepareWork(float& timeAccum, std::vector<Simulation>& simulations,
+            Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats);
 
         JPH::PhysicsSystem* mPhysicsSystem;
         JPH::JobSystem* mJobSystem;
@@ -106,7 +105,7 @@ namespace MWPhysics
         float mDefaultPhysicsDt;
         float mPhysicsDt;
         float mTimeAccum;
-        MWRender::JoltDebugDrawer* mDebugDrawer;
+        DebugDrawer* mDebugDrawer;
         std::vector<LOSRequest> mLOSCache;
         std::set<std::weak_ptr<PtrHolder>, std::owner_less<std::weak_ptr<PtrHolder>>> mUpdateAabb;
 
@@ -122,16 +121,16 @@ namespace MWPhysics
         mutable std::shared_mutex mLOSCacheMutex;
 
         unsigned int mFrameNumber;
-        const osg::Timer* mTimer;
+        std::atomic<std::uint32_t> mCollisionFrame{ 0 };
 
         unsigned mPrevStepCount;
         Misc::BudgetMeasurement mBudget;
         Misc::BudgetMeasurement mAsyncBudget;
         unsigned int mBudgetCursor;
-        osg::Timer_t mAsyncStartTime;
-        osg::Timer_t mTimeBegin;
-        osg::Timer_t mTimeEnd;
-        osg::Timer_t mFrameStart;
+        Misc::FrameClock::time_point mAsyncStartTime;
+        Misc::FrameClock::time_point mTimeBegin;
+        Misc::FrameClock::time_point mTimeEnd;
+        Misc::FrameClock::time_point mStatsEpoch;
         bool mHasPendingTimingStats;
 
         JPH::JobSystem::Barrier* mSimulationBarrier;
