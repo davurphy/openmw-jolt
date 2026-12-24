@@ -32,8 +32,6 @@ namespace MWRender
     {
         JoltDebugDrawer::setDebugMode(enabled);
 
-        JPH::DebugRenderer::Initialize();
-
         // Keep expensive/verbose overlays disabled by default for frame-time stability.
         mBodyDrawSettings.mDrawCenterOfMassTransform = false;
         mBodyDrawSettings.mDrawGetSupportFunction = false;
@@ -190,7 +188,16 @@ namespace MWRender
         if (!mDebugOn)
             destroyGeometry();
         else
+        {
             createGeometry();
+            if (!mInitialized)
+            {
+                // Creates the basic shapes. This compiles shaders, so it cannot be done in the constructor: the
+                // rendering manager has not set the shader defines by then.
+                JPH::DebugRenderer::Initialize();
+                mInitialized = true;
+            }
+        }
     }
 
     void JoltDebugDrawer::DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor)

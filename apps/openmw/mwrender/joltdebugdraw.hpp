@@ -81,6 +81,7 @@ namespace MWRender
         Batch mEmptyBatch;
 
         bool mDebugOn = false;
+        bool mInitialized = false;
 
         std::mutex mCollisionMutex;
         JPH::Mutex mPrimitivesLock;
