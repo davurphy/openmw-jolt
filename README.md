@@ -1,3 +1,25 @@
+OpenMW with Jolt Physics
+========================
+
+This is an unofficial, experimental fork of [OpenMW](https://gitlab.com/OpenMW/openmw) that replaces the Bullet physics library with [Jolt Physics](https://github.com/jrouwe/JoltPhysics) 5.7.0 and adds physics features. Please do not report its bugs to the OpenMW project.
+
+It builds on:
+
+* OpenMW's own work in progress on Jolt, [merge request 3919](https://gitlab.com/OpenMW/openmw/-/merge_requests/3919)
+* the ragdolls, movable objects and buoyancy from the `physics` branch of [lihogloglo/openmw-dev](https://github.com/lihogloglo/openmw-dev/tree/physics)
+
+The features are set in the `[Physics]` section of `settings.cfg`:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `enable dynamic objects` | `true` | Ingredients and miscellaneous items fall, roll and can be pushed. Hold the activate key to grab one, tap it to pick the item up. |
+| `enable buoyancy` | `true` | These items float in water. |
+| `enable ragdoll` | `false` | Actors collapse when they die instead of playing an animation. Works best for human-like bodies. |
+
+Building works as for [OpenMW](https://wiki.openmw.org/index.php?title=Development_Environment_Setup), without Bullet; CMake downloads Jolt. So far it has only been built and tested on Ubuntu 24.04.
+
+The rest of this file is OpenMW's own README.
+
 OpenMW
 ======
 
