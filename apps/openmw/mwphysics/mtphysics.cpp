@@ -12,8 +12,11 @@
 #include <thread>
 #include <variant>
 
-#include <Jolt/Core/JobSystem.h>
+// IMPORTANT: Jolt/Jolt.h must be included first before any other Jolt headers
 #include <Jolt/Jolt.h>
+
+#include <Jolt/Core/JobSystem.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -240,6 +243,7 @@ namespace
                 auto locked = sim.lock();
                 if (!locked.has_value())
                     return;
+
                 auto& [actor, frameDataRef] = *locked;
                 auto& frameData = frameDataRef.get();
                 auto ptr = actor->getPtr();
@@ -263,6 +267,7 @@ namespace
                         = static_cast<MWPhysics::PtrHolder*>(scheduler->getUserPointer(frameData.mStandingOn));
                     if (ptrHolder != nullptr)
                         standingOn = ptrHolder->getPtr();
+
                     actor->setStandingOnPtr(standingOn);
                     // the "on ground" state of an actor might have been updated by a traceDown, don't overwrite the
                     // change
@@ -463,23 +468,133 @@ namespace MWPhysics
     {
         JPH::BodyInterface& bodyInterface = mPhysicsSystem->GetBodyInterface();
         JPH::Body* body = bodyInterface.CreateBody(settings);
+        if (body == nullptr)
+        {
+            Log(Debug::Error) << "Failed to create physics body! Layer=" << settings.mObjectLayer
+                              << " MotionType=" << static_cast<int>(settings.mMotionType);
+        }
         return body;
     }
 
     void PhysicsTaskScheduler::removeCollisionObject(JPH::Body* joltBody)
     {
-        mPhysicsSystem->GetBodyInterface().RemoveBody(joltBody->GetID());
+        if (joltBody == nullptr)
+        {
+            Log(Debug::Warning) << "Attempted to remove null collision object";
+            return;
+        }
+        JPH::BodyID bodyId = joltBody->GetID();
+        if (bodyId.IsInvalid())
+        {
+            Log(Debug::Warning) << "Attempted to remove body with invalid ID";
+            return;
+        }
+        mPhysicsSystem->GetBodyInterface().RemoveBody(bodyId);
     }
 
     void PhysicsTaskScheduler::destroyCollisionObject(JPH::Body* joltBody)
     {
-        mPhysicsSystem->GetBodyInterface().DestroyBody(joltBody->GetID());
+        if (joltBody == nullptr)
+        {
+            Log(Debug::Warning) << "Attempted to destroy null collision object";
+            return;
+        }
+        JPH::BodyID bodyId = joltBody->GetID();
+        if (bodyId.IsInvalid())
+        {
+            Log(Debug::Warning) << "Attempted to destroy body with invalid ID";
+            return;
+        }
+        mPhysicsSystem->GetBodyInterface().DestroyBody(bodyId);
     }
 
     void PhysicsTaskScheduler::addCollisionObject(JPH::Body* joltBody, bool activate)
     {
-        mPhysicsSystem->GetBodyInterface().AddBody(
-            joltBody->GetID(), activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        if (joltBody == nullptr)
+        {
+            Log(Debug::Warning) << "Attempted to add null collision object";
+            return;
+        }
+
+        if (mBatchAddInProgress)
+        {
+            // Queue for batch addition
+            mPendingAddBodies.push_back(joltBody->GetID());
+            // Bodies added this way stay asleep until something touches them, so items stay where they were placed
+        }
+        else
+        {
+            // Immediate addition (legacy path)
+            mPhysicsSystem->GetBodyInterface().AddBody(
+                joltBody->GetID(), activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        }
+    }
+
+    void PhysicsTaskScheduler::beginBatchAdd()
+    {
+        // Ensure any pending simulation jobs complete before batch adding bodies
+        waitForSimulationBarrier();
+
+        if (mBatchAddInProgress)
+        {
+            Log(Debug::Warning) << "beginBatchAdd called while batch already in progress";
+            return;
+        }
+        mBatchAddInProgress = true;
+        mPendingAddBodies.clear();
+    }
+
+    void PhysicsTaskScheduler::endBatchAdd()
+    {
+        if (!mBatchAddInProgress)
+        {
+            Log(Debug::Warning) << "endBatchAdd called without matching beginBatchAdd";
+            return;
+        }
+
+        mBatchAddInProgress = false;
+
+        if (mPendingAddBodies.empty())
+            return;
+
+        // Filter out any invalid body IDs (shouldn't happen but safety check)
+        std::vector<JPH::BodyID> validBodies;
+        validBodies.reserve(mPendingAddBodies.size());
+        for (const JPH::BodyID& id : mPendingAddBodies)
+        {
+            if (!id.IsInvalid())
+                validBodies.push_back(id);
+            else
+                Log(Debug::Warning) << "Skipping invalid body ID in batch add";
+        }
+
+        if (validBodies.empty())
+        {
+            mPendingAddBodies.clear();
+            return;
+        }
+
+        JPH::BodyInterface& bodyInterface = mPhysicsSystem->GetBodyInterface();
+
+        // Use Jolt's batch addition API for efficient broadphase construction
+        // AddBodiesPrepare prepares the broadphase for bulk insertion
+        JPH::BodyInterface::AddState addState = bodyInterface.AddBodiesPrepare(
+            validBodies.data(), static_cast<int>(validBodies.size()));
+
+        // AddBodiesFinalize completes the addition with proper broadphase structure
+        bodyInterface.AddBodiesFinalize(
+            validBodies.data(), static_cast<int>(validBodies.size()),
+            addState, JPH::EActivation::DontActivate);
+
+        mPendingAddBodies.clear();
+    }
+
+    void PhysicsTaskScheduler::optimizeBroadPhase()
+    {
+        // Ensure any pending simulation jobs complete before modifying broadphase
+        waitForSimulationBarrier();
+
+        mPhysicsSystem->OptimizeBroadPhase();
     }
 
     bool PhysicsTaskScheduler::getLineOfSight(
@@ -651,15 +766,18 @@ namespace MWPhysics
     void* PhysicsTaskScheduler::getUserPointer(const JPH::BodyID bodyId) const
     {
         if (bodyId.IsInvalid())
-        {
             return nullptr;
-        }
 
         JPH::BodyLockRead lock(mPhysicsSystem->GetBodyLockInterface(), bodyId);
         if (lock.Succeeded())
         {
             const JPH::Body& body = lock.GetBody();
-            return reinterpret_cast<void*>(static_cast<uintptr_t>(body.GetUserData()));
+            // UserData is set to 0 when object is being destroyed - check for this
+            uint64_t userData = body.GetUserData();
+            if (userData == 0)
+                return nullptr;
+
+            return reinterpret_cast<void*>(static_cast<uintptr_t>(userData));
         }
         return nullptr;
     }

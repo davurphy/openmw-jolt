@@ -5,6 +5,7 @@
 
 #include <components/esm3/loadingr.hpp>
 #include <components/esm3/loadnpc.hpp>
+#include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -20,6 +21,10 @@
 
 #include "../mwrender/objects.hpp"
 #include "../mwrender/renderinginterface.hpp"
+
+#include "../mwphysics/physicssystem.hpp"
+
+#include <components/vfs/pathutil.hpp>
 
 #include "classmodel.hpp"
 #include "nameorid.hpp"
@@ -38,6 +43,25 @@ namespace MWClass
         {
             renderingInterface.getObjects().insertModel(ptr, model);
         }
+    }
+
+    void Ingredient::insertObject(const MWWorld::Ptr& ptr, const std::string& model, const osg::Quat& rotation,
+        MWPhysics::PhysicsSystem& physics) const
+    {
+        insertObjectPhysics(ptr, model, rotation, physics);
+    }
+
+    void Ingredient::insertObjectPhysics(const MWWorld::Ptr& ptr, const std::string& model,
+        const osg::Quat& rotation, MWPhysics::PhysicsSystem& physics) const
+    {
+        // Without dynamic objects items have no collision at all
+        if (model.empty() || !Settings::physics().mEnableDynamicObjects)
+            return;
+
+        // The item's weight is its mass, but it must not be zero
+        const float weight = getWeight(ptr);
+        const float mass = weight > 0.f ? weight : 1.f;
+        physics.addDynamicObject(ptr, VFS::Path::toNormalized(model), rotation, mass);
     }
 
     VFS::Path::NormalizedView Ingredient::getModel(const MWWorld::ConstPtr& ptr) const

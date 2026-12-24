@@ -20,6 +20,7 @@
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwgui/tooltips.hpp"
+#include "../mwphysics/physicssystem.hpp"
 
 #include "../mwrender/objects.hpp"
 #include "../mwrender/renderinginterface.hpp"
@@ -48,6 +49,25 @@ namespace MWClass
         {
             renderingInterface.getObjects().insertModel(ptr, model);
         }
+    }
+
+    void Miscellaneous::insertObject(const MWWorld::Ptr& ptr, const std::string& model, const osg::Quat& rotation,
+        MWPhysics::PhysicsSystem& physics) const
+    {
+        insertObjectPhysics(ptr, model, rotation, physics);
+    }
+
+    void Miscellaneous::insertObjectPhysics(const MWWorld::Ptr& ptr, const std::string& model,
+        const osg::Quat& rotation, MWPhysics::PhysicsSystem& physics) const
+    {
+        // Without dynamic objects items have no collision at all
+        if (model.empty() || !Settings::physics().mEnableDynamicObjects || isGold(ptr))
+            return;
+
+        // The item's weight is its mass, but it must not be zero
+        const float weight = getWeight(ptr);
+        const float mass = weight > 0.f ? weight : 1.f;
+        physics.addDynamicObject(ptr, VFS::Path::toNormalized(model), rotation, mass);
     }
 
     VFS::Path::NormalizedView Miscellaneous::getModel(const MWWorld::ConstPtr& ptr) const

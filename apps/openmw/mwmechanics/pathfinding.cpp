@@ -8,6 +8,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/detournavigator/debug.hpp>
 #include <components/detournavigator/navigatorutils.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/coordinateconverter.hpp>
 #include <components/misc/math.hpp>
 #include <components/misc/pathgridutils.hpp>
@@ -365,6 +366,7 @@ namespace MWMechanics
         std::span<const osg::Vec3f> checkpoints)
     {
         mPath.clear();
+        mCell = actor.isInCell() ? actor.getCell() : nullptr;
 
         // If it's not possible to build path over navmesh due to disabled navmesh generation fallback to straight path
         DetourNavigator::Status status = buildPathByNavigatorImpl(actor, startPoint, endPoint, agentBounds, flags,
@@ -385,6 +387,15 @@ namespace MWMechanics
         PathType pathType, std::span<const osg::Vec3f> checkpoints)
     {
         mPath.clear();
+
+        // Safety check: actor must be valid and in a cell
+        if (actor.isEmpty() || !actor.isInCell())
+        {
+            mCell = nullptr;
+            mConstructed = false;
+            return;
+        }
+
         mCell = actor.getCell();
 
         DetourNavigator::Status status = DetourNavigator::Status::NavMeshNotFound;
@@ -408,7 +419,9 @@ namespace MWMechanics
         }
 
         if (mPath.empty())
+        {
             buildPathByPathgridImpl(startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
+        }
 
         if (status == DetourNavigator::Status::NavMeshNotFound && mPath.empty())
             mPath.push_back(endPoint);
@@ -432,10 +445,19 @@ namespace MWMechanics
 
         if (status != DetourNavigator::Status::Success)
         {
-            Log(Debug::Debug) << "Build path by navigator error: \"" << DetourNavigator::getMessage(status)
-                              << "\" for \"" << actor.getClass().getName(actor) << "\" (" << actor.getBase()
-                              << ") from " << startPoint << " to " << endPoint << " with flags ("
-                              << DetourNavigator::WriteFlags{ flags } << ")";
+            // Only log actor details if actor is valid
+            if (!actor.isEmpty() && actor.isInCell())
+            {
+                Log(Debug::Debug) << "Build path by navigator error: \"" << DetourNavigator::getMessage(status)
+                                  << "\" for \"" << actor.getClass().getName(actor) << "\" (" << actor.getBase()
+                                  << ") from " << startPoint << " to " << endPoint << " with flags ("
+                                  << DetourNavigator::WriteFlags{ flags } << ")";
+            }
+            else
+            {
+                Log(Debug::Debug) << "Build path by navigator error: \"" << DetourNavigator::getMessage(status)
+                                  << "\" for invalid actor from " << startPoint << " to " << endPoint;
+            }
         }
 
         return status;

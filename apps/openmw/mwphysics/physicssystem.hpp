@@ -47,11 +47,19 @@ namespace ESMTerrain
     class LandObject;
 }
 
+namespace SceneUtil
+{
+    class Skeleton;
+}
+
 namespace MWPhysics
 {
+    class CollisionShapeConfig;
     class MWWater;
     class HeightField;
+    class DynamicObject;
     class Actor;
+    class RagdollWrapper;
     class PhysicsTaskScheduler;
     class Projectile;
 
@@ -150,6 +158,7 @@ namespace MWPhysics
 
         void addObject(const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh, osg::Quat rotation,
             int collisionType = Layers::WORLD);
+        void addDynamicObject(const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh, osg::Quat rotation, float mass);
         void addActor(const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh);
 
         int addProjectile(
@@ -164,9 +173,12 @@ namespace MWPhysics
 
         const Object* getObject(const MWWorld::ConstPtr& ptr) const;
 
+        DynamicObject* getDynamicObject(const MWWorld::Ptr& ptr);
+        const DynamicObject* getDynamicObject(const MWWorld::ConstPtr& ptr) const;
+
         Projectile* getProjectile(int projectileId) const;
 
-        // Object or Actor
+        // Object, DynamicObject, or Actor
         void remove(const MWWorld::Ptr& ptr);
 
         void updateScale(const MWWorld::Ptr& ptr);
@@ -188,6 +200,8 @@ namespace MWPhysics
 
         /// Apply new positions to actors
         void moveActors();
+        /// Apply new positions to dynamic objects (from Jolt simulation)
+        void moveDynamicObjects();
         void debugDraw();
 
         std::vector<MWWorld::Ptr> getCollisions(const MWWorld::ConstPtr& ptr, int collisionGroup,
@@ -196,6 +210,13 @@ namespace MWPhysics
             const MWWorld::ConstPtr& ptr, int collisionGroup, int collisionMask) const;
         osg::Vec3f traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, float maxHeight);
         void optimize();
+
+        // Batch operations for efficient bulk body management during cell loading/unloading
+        void beginBatchAdd();
+        void endBatchAdd();
+        void queueBodyRemoval(const MWWorld::Ptr& ptr);
+        void queueHeightFieldRemoval(int x, int y);
+        void flushBodyRemovals();
 
         /// @param ignore Optional, a list of Ptr to ignore in the list of results. targets are actors to filter for,
         /// ignoring all other actors.
@@ -243,7 +264,12 @@ namespace MWPhysics
         void updateAnimatedCollisionShape(const MWWorld::Ptr& ptr);
 
         /// Clear the queued movements list without applying.
+        /// Also clears all simulation buffers and standing-on references.
         void clearQueuedMovement();
+
+        /// Synchronize any pending physics simulation results.
+        /// Call this before removing objects to ensure stale body IDs are not used.
+        void syncSimulation();
 
         /// Return true if \a actor has been standing on \a object in this frame
         /// This will trigger whenever the object is directly below the actor.
@@ -284,8 +310,71 @@ namespace MWPhysics
 
         const JPH::BodyInterface& getBodyInterface() const;
 
+        // Grab/hold functionality for dynamic objects (Oblivion/Skyrim style)
+        // Returns true if successfully started grabbing an object
+        bool grabObject(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance);
+        // Release the currently held object (with optional throw velocity)
+        void releaseGrabbedObject(const osg::Vec3f& throwVelocity = osg::Vec3f());
+        // Update the held object's target position (call every frame while holding)
+        void updateGrabbedObject(const osg::Vec3f& targetPosition);
+        // Check if we're currently holding an object
+        bool isGrabbingObject() const { return mGrabbedObject != nullptr || mGrabbedRagdoll != nullptr; }
+        // Get the currently grabbed object
+        MWWorld::Ptr getGrabbedObject() const;
+        // Get grab distance from camera
+        float getGrabDistance() const { return mGrabDistance; }
+
+        // Ragdoll grabbing - grab a specific body part of a ragdoll
+        // Returns true if successfully started grabbing a ragdoll body
+        bool grabRagdoll(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance);
+        // Release the currently grabbed ragdoll body
+        void releaseGrabbedRagdoll(const osg::Vec3f& throwVelocity = osg::Vec3f());
+        // Update the grabbed ragdoll body's target position
+        void updateGrabbedRagdoll(const osg::Vec3f& targetPosition);
+        // Check if we're currently grabbing a ragdoll
+        bool isGrabbingRagdoll() const { return mGrabbedRagdoll != nullptr; }
+        // Get the ptr of the grabbed ragdoll's actor
+        MWWorld::Ptr getGrabbedRagdollPtr() const;
+
+        // Apply melee hit impulse to dynamic objects in a cone
+        // Used when weapons swing to push nearby objects
+        void applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
+            float reach, float attackStrength);
+
+        // Push dynamic objects that actors are colliding with
+        // Called each frame to make actors push items when walking into them
+        void pushDynamicObjectsFromActors();
+
+        // Ragdoll physics for dead actors
+        // Activates ragdoll physics for a dead actor, replacing their kinematic body
+        // @param ptr The dead actor
+        // @param skeleton The actor's skeleton for bone mapping
+        // @param hitImpulse Optional impulse from the killing blow
+        // @return false if ragdolls are disabled or the skeleton is not suitable; nothing has changed then
+        bool activateRagdoll(const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton,
+            const osg::Vec3f& hitImpulse = osg::Vec3f());
+
+        // Remove a ragdoll when the actor is removed from the world
+        void removeRagdoll(const MWWorld::ConstPtr& ptr);
+
+        // Get the ragdoll for an actor (nullptr if not ragdolled)
+        RagdollWrapper* getRagdoll(const MWWorld::Ptr& ptr);
+        const RagdollWrapper* getRagdoll(const MWWorld::ConstPtr& ptr) const;
+
+        // Update all ragdoll bone transforms (call after physics step)
+        void updateRagdolls();
+
+        // Check if an actor has an active ragdoll
+        bool hasRagdoll(const MWWorld::ConstPtr& ptr) const;
+
+        // Access to Jolt physics system for constraint management
+        JPH::PhysicsSystem* getJoltSystem() { return &mPhysicsSystem; }
+
     private:
         void updateWater();
+        std::optional<float> getWaterHeight(const MWWorld::Ptr& ptr) const;
+        void updateWaterZone(DynamicObject& object) const;
+        void updateDynamicObjectWaterZones();
         void updatePtrHolders();
 
         void prepareSimulation(bool willSimulate, std::vector<Simulation>& simulations);
@@ -300,10 +389,14 @@ namespace MWPhysics
         std::unique_ptr<JPH::TempAllocatorImpl> mMemoryAllocator;
         std::unique_ptr<JPH::JobSystem> mPhysicsJobSystem;
         std::unique_ptr<Resource::PhysicsShapeManager> mShapeManager;
+        std::unique_ptr<CollisionShapeConfig> mCollisionShapeConfig;
         Resource::ResourceSystem* mResourceSystem;
 
         using ObjectMap = std::unordered_map<const MWWorld::LiveCellRefBase*, std::shared_ptr<Object>>;
         ObjectMap mObjects;
+
+        using DynamicObjectMap = std::unordered_map<const MWWorld::LiveCellRefBase*, std::shared_ptr<DynamicObject>>;
+        DynamicObjectMap mDynamicObjects;
 
         std::map<Object*, bool> mAnimatedObjects; // stores pointers to elements in mObjects
 
@@ -339,6 +432,30 @@ namespace MWPhysics
 
         PhysicsSystem(const PhysicsSystem&);
         PhysicsSystem& operator=(const PhysicsSystem&);
+
+        // True while the world is told where the simulation moved the dynamic objects
+        bool mMovingDynamicObjects = false;
+
+        // Grab/hold state for dynamic objects
+        DynamicObject* mGrabbedObject = nullptr;
+        float mGrabDistance = 150.0f;  // Distance from camera to hold object
+        osg::Vec3f mGrabTargetPosition;
+
+        // Grab/hold state for ragdolls
+        RagdollWrapper* mGrabbedRagdoll = nullptr;
+        int mGrabbedRagdollBodyIndex = -1;  // Which body part is being grabbed
+
+        // Batch removal queues
+        std::vector<const MWWorld::LiveCellRefBase*> mPendingObjectRemovals;
+        std::vector<const MWWorld::LiveCellRefBase*> mPendingDynamicRemovals;
+        std::vector<const MWWorld::LiveCellRefBase*> mPendingActorRemovals;
+        std::vector<const MWWorld::LiveCellRefBase*> mPendingRagdollRemovals;
+        std::vector<std::pair<int, int>> mPendingHeightFieldRemovals;
+
+        // Ragdoll storage for dead actors
+        using RagdollMap = std::unordered_map<const MWWorld::LiveCellRefBase*, std::shared_ptr<RagdollWrapper>>;
+        RagdollMap mRagdolls;
+        static constexpr int sMaxActiveRagdolls = 20;  // Performance limit
     };
 }
 

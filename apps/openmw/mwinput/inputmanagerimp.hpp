@@ -106,6 +106,7 @@ namespace MWInput
         bool isIdle() const override;
 
         void executeAction(int action) override;
+        void executeActionRelease(int action) override;
 
         bool controlsDisabled() override { return mControlsDisabled; }
 

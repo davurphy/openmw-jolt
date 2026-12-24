@@ -32,13 +32,15 @@ namespace MWPhysics
 
         const JPH::BodyID getPhysicsBody() const
         {
-            assert(mPhysicsBody != nullptr);
             if (mPhysicsBody == nullptr)
             {
                 return JPH::BodyID();
             }
             return mPhysicsBody->GetID();
         }
+
+        // Mark body as already removed (used by batch removal to prevent double-free)
+        void markBodyRemoved() { mPhysicsBody = nullptr; }
 
         virtual void setVelocity(osg::Vec3f velocity) { mVelocity = velocity; }
 
@@ -67,7 +69,7 @@ namespace MWPhysics
 
     protected:
         MWWorld::Ptr mPtr;
-        JPH::Body* mPhysicsBody; // NOTE: memory is managed by Jolt!
+        JPH::Body* mPhysicsBody = nullptr; // NOTE: memory is managed by Jolt!
         osg::Vec3f mVelocity;
         osg::Vec3d mPosition;
         osg::Vec3d mPreviousPosition;

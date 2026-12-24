@@ -13,8 +13,8 @@ namespace MWPhysics
     {
     public:
         JPH::BodyID mHitCollisionObject;
-        float mClosestHitFraction;
-        JPH::Vec3 mHitNormalWorld;
+        float mClosestHitFraction = 1.0f;
+        JPH::Vec3 mHitNormalWorld = JPH::Vec3::sZero();
         osg::Vec3f mHitPointWorld;
 
         explicit ClosestConvexResultCallback(JPH::RVec3 origin)
@@ -71,10 +71,15 @@ namespace MWPhysics
                 return;
 
             // If object or actor (PtrHolder) then store hit as a result
-            PtrHolder* holder = Misc::Convert::toPointerFromUserData<PtrHolder>(body.GetUserData());
-            if (holder)
-                mResult.emplace_back(ContactPoint{ holder->getPtr(), Misc::Convert::toOsg(inResult.mContactPointOn2),
-                    Misc::Convert::toOsg(inResult.mPenetrationAxis.Normalized()) });
+            // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
+            uint64_t userData = body.GetUserData();
+            if (userData != 0)
+            {
+                PtrHolder* holder = Misc::Convert::toPointerFromUserData<PtrHolder>(userData);
+                if (holder)
+                    mResult.emplace_back(ContactPoint{ holder->getPtr(), Misc::Convert::toOsg(inResult.mContactPointOn2),
+                        Misc::Convert::toOsg(inResult.mPenetrationAxis.Normalized()) });
+            }
 
             // NOTE: unlike other jolt collectors, dont call UpdateEarlyOutFraction in this method as we want ALL HITS
         }

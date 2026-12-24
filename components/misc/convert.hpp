@@ -107,6 +107,11 @@ namespace Misc::Convert
             static_cast<float>(quat.w()));
     }
 
+    inline osg::Quat toOsg(const JPH::Quat& quat)
+    {
+        return osg::Quat(quat.GetX(), quat.GetY(), quat.GetZ(), quat.GetW());
+    }
+
     inline osg::Matrixd toOsgNoScale(const JPH::Mat44& joltMatrix)
     {
         osg::Matrixd mat;

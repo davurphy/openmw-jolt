@@ -45,6 +45,7 @@
 
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/detournavigator/agentbounds.hpp>
@@ -1421,6 +1422,8 @@ namespace MWWorld
         mProjectileManager->processHits();
         mDiscardMovements = false;
         mPhysics->moveActors();
+        mPhysics->moveDynamicObjects();
+        mPhysics->updateRagdolls();
     }
 
     void World::updateNavigator()
@@ -2603,6 +2606,31 @@ namespace MWWorld
             physicActor->enableCollisionBody(enable);
     }
 
+    bool World::activateActorRagdoll(const MWWorld::Ptr& actor, const osg::Vec3f& hitImpulse)
+    {
+        MWRender::Animation* anim = getAnimation(actor);
+        if (anim == nullptr || anim->getSkeleton() == nullptr)
+            return false;
+
+        if (!mPhysics->activateRagdoll(actor, anim->getSkeleton(), hitImpulse))
+            return false;
+
+        // The ragdoll moves the bones from now on. The skeleton has to stay active: an inactive one skips the skinning
+        // too, and the mesh would freeze in its last pose.
+        anim->disableAllAnimations();
+        return true;
+    }
+
+    void World::removeActorRagdoll(const MWWorld::Ptr& actor)
+    {
+        mPhysics->removeRagdoll(actor);
+    }
+
+    bool World::hasRagdoll(const MWWorld::ConstPtr& actor) const
+    {
+        return mPhysics->hasRagdoll(actor);
+    }
+
     static std::optional<ESM::Position> searchMarkerPosition(const CellStore& cellStore, std::string_view editorId)
     {
         for (const MWWorld::LiveCellRef<ESM4::Static>& stat4 : cellStore.getReadOnlyEsm4Statics().mList)
@@ -3157,6 +3185,58 @@ namespace MWWorld
     float World::getPhysicsFrameRateDt() const
     {
         return mPhysics->getPhysicsDt();
+    }
+
+    void World::applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
+        float reach, float attackStrength)
+    {
+        mPhysics->applyMeleeHitToDynamicObjects(origin, direction, reach, attackStrength);
+    }
+
+    bool World::grabObject(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance)
+    {
+        // Try to grab a dynamic object first
+        if (mPhysics->grabObject(rayStart, rayDir, maxDistance))
+            return true;
+
+        // If no dynamic object found, try to grab a ragdoll
+        return mPhysics->grabRagdoll(rayStart, rayDir, maxDistance);
+    }
+
+    void World::releaseGrabbedObject(const osg::Vec3f& throwVelocity)
+    {
+        // Release whichever type of object is being grabbed
+        if (mPhysics->isGrabbingRagdoll())
+            mPhysics->releaseGrabbedRagdoll(throwVelocity);
+        else
+            mPhysics->releaseGrabbedObject(throwVelocity);
+    }
+
+    void World::updateGrabbedObject(const osg::Vec3f& targetPosition)
+    {
+        // Update whichever type of object is being grabbed
+        if (mPhysics->isGrabbingRagdoll())
+            mPhysics->updateGrabbedRagdoll(targetPosition);
+        else
+            mPhysics->updateGrabbedObject(targetPosition);
+    }
+
+    bool World::isGrabbingObject() const
+    {
+        return mPhysics->isGrabbingObject();
+    }
+
+    MWWorld::Ptr World::getGrabbedObject() const
+    {
+        // Return whichever object is being grabbed
+        if (mPhysics->isGrabbingRagdoll())
+            return mPhysics->getGrabbedRagdollPtr();
+        return mPhysics->getGrabbedObject();
+    }
+
+    float World::getGrabDistance() const
+    {
+        return mPhysics->getGrabDistance();
     }
 
     bool World::findInteriorPositionInWorldSpace(const MWWorld::CellStore* cell, osg::Vec3f& result)

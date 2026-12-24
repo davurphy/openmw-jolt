@@ -33,13 +33,25 @@ namespace MWInput
 
         bool isSneaking() const;
 
+        // Object grab system (Oblivion/Skyrim style)
+        void onActivatePressed();
+        void onActivateReleased();
+        void updateGrabbedObject();
+
     private:
         void handleGuiArrowKey(int action);
+        void tryGrabObject();
 
         BindingsManager* mBindingsManager;
         std::function<void()> mTakeScreenshot;
 
         float mTimeIdle;
+
+        // Object grab state
+        bool mActivateHeld = false;
+        float mActivateHoldTime = 0.0f;
+        static constexpr float sGrabHoldThreshold = 0.2f;  // Time in seconds to distinguish tap from hold
+        bool mGrabAttempted = false;  // Whether we've tried to grab during this hold
     };
 }
 #endif

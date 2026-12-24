@@ -7,6 +7,9 @@
 #include <components/physicshelpers/collisionobject.hpp>
 #include <components/resource/physicsshape.hpp>
 
+// IMPORTANT: Jolt/Jolt.h must be included first before any other Jolt headers
+#include <Jolt/Jolt.h>
+
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 
@@ -34,14 +37,22 @@ namespace MWPhysics
         JPH::BodyCreationSettings bodyCreationSettings = PhysicsSystemHelpers::makePhysicsBodySettings(
             finalShape, mPosition, rotation, static_cast<JPH::ObjectLayer>(collisionType));
         mPhysicsBody = mTaskScheduler->createPhysicsBody(bodyCreationSettings);
-        mPhysicsBody->SetUserData(reinterpret_cast<uintptr_t>(this));
-        mTaskScheduler->addCollisionObject(mPhysicsBody, false);
+        if (mPhysicsBody != nullptr)
+        {
+            mPhysicsBody->SetUserData(reinterpret_cast<uintptr_t>(this));
+            mTaskScheduler->addCollisionObject(mPhysicsBody, false);
+        }
     }
 
     Object::~Object()
     {
-        mTaskScheduler->removeCollisionObject(mPhysicsBody);
-        mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        if (mPhysicsBody != nullptr)
+        {
+            // Clear UserData before destroying to prevent dangling pointer access
+            mPhysicsBody->SetUserData(0);
+            mTaskScheduler->removeCollisionObject(mPhysicsBody);
+            mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        }
     }
 
     const std::shared_ptr<Resource::PhysicsShapeInstance>& Object::getShapeInstance() const
@@ -77,6 +88,11 @@ namespace MWPhysics
     void Object::commitPositionChange()
     {
         std::unique_lock<std::mutex> lock(mPositionMutex);
+
+        // Body may have been removed during cell unload - check before accessing
+        if (mPhysicsBody == nullptr)
+            return;
+
         if (mScaleUpdatePending)
         {
             JPH::BodyInterface& bodyInterface = mTaskScheduler->getBodyInterface();
@@ -104,9 +120,11 @@ namespace MWPhysics
         if (mTransformUpdatePending)
         {
             // SetPositionAndRotation is thread safe
+            // NOTE: Static bodies should use DontActivate - activation is only meaningful for dynamic bodies
+            // Per Jolt best practices, activating static bodies causes unnecessary broadphase updates
             JPH::BodyInterface& bodyInterface = mTaskScheduler->getBodyInterface();
             bodyInterface.SetPositionAndRotation(getPhysicsBody(), Misc::Convert::toJolt<JPH::RVec3>(mPosition),
-                Misc::Convert::toJolt(mRotation), JPH::EActivation::Activate);
+                Misc::Convert::toJolt(mRotation), JPH::EActivation::DontActivate);
 
             mTransformUpdatePending = false;
         }

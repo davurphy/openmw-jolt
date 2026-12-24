@@ -19,6 +19,8 @@ namespace MWPhysics
         : PtrHolder(MWWorld::Ptr(), position)
         , mHitWater(false)
         , mActive(true)
+        , mHitPosition(0.f, 0.f, 0.f)
+        , mHitNormal(0.f, 0.f, 1.f)
         , mPhysics(physicssystem)
         , mTaskScheduler(scheduler)
     {
@@ -42,8 +44,11 @@ namespace MWPhysics
         bodyCreationSettings.mMaxLinearVelocity = 10000.0f;
 
         mPhysicsBody = mTaskScheduler->createPhysicsBody(bodyCreationSettings);
-        mPhysicsBody->SetUserData(reinterpret_cast<uintptr_t>(this));
-        mTaskScheduler->addCollisionObject(mPhysicsBody);
+        if (mPhysicsBody != nullptr)
+        {
+            mPhysicsBody->SetUserData(reinterpret_cast<uintptr_t>(this));
+            mTaskScheduler->addCollisionObject(mPhysicsBody);
+        }
     }
 
     Projectile::~Projectile()
@@ -51,8 +56,13 @@ namespace MWPhysics
         if (!mActive)
             mPhysics->reportCollision(mHitPosition, mHitNormal);
 
-        mTaskScheduler->removeCollisionObject(mPhysicsBody);
-        mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        if (mPhysicsBody != nullptr)
+        {
+            // Clear UserData before destroying to prevent dangling pointer access
+            mPhysicsBody->SetUserData(0);
+            mTaskScheduler->removeCollisionObject(mPhysicsBody);
+            mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        }
     }
 
     osg::Vec3f Projectile::getSimulationPosition() const
@@ -86,13 +96,18 @@ namespace MWPhysics
         {
             case Layers::PROJECTILE:
             {
-                Projectile* projectileHolder = Misc::Convert::toPointerFromUserData<Projectile>(withBody.GetUserData());
-                if (projectileHolder)
+                // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
+                uintptr_t userData = withBody.GetUserData();
+                if (userData != 0)
                 {
-                    if (!projectileHolder->isActive())
-                        return false;
-                    if (!isValidTarget(projectileHolder->getCasterCollisionObject()))
-                        return false;
+                    Projectile* projectileHolder = Misc::Convert::toPointerFromUserData<Projectile>(userData);
+                    if (projectileHolder)
+                    {
+                        if (!projectileHolder->isActive())
+                            return false;
+                        if (!isValidTarget(projectileHolder->getCasterCollisionObject()))
+                            return false;
+                    }
                 }
                 break;
             }

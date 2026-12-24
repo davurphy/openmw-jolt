@@ -363,6 +363,9 @@ namespace MWWorld
     {
         if (mChangeCellGridRequest.has_value())
         {
+            // Drop pending simulation results: they can refer to bodies the cell change is about to destroy.
+            mPhysics->clearQueuedMovement();
+
             changeCellGrid(mChangeCellGridRequest->mPosition, mChangeCellGridRequest->mCellIndex,
                 mChangeCellGridRequest->mChangeEvent);
             mChangeCellGridRequest.reset();
@@ -381,19 +384,25 @@ namespace MWWorld
         ListAndResetObjectsVisitor visitor;
 
         cell->forEach(visitor, true); // Include objects being teleported by Lua
+
+        // Remove all physics bodies of the cell in one batch, so that no body is looked up after it was destroyed.
         for (const auto& ptr : visitor.mObjects)
         {
             if (const auto object = mPhysics->getObject(ptr))
             {
                 if (object->getShapeInstance()->mVisualCollisionType == Resource::VisualCollisionType::None)
                     mNavigator.removeObject(DetourNavigator::ObjectId(object), navigatorUpdateGuard);
-                mPhysics->remove(ptr);
+                mPhysics->queueBodyRemoval(ptr);
+            }
+            else if (mPhysics->getDynamicObject(ptr))
+            {
+                mPhysics->queueBodyRemoval(ptr);
             }
             else if (mPhysics->getActor(ptr))
             {
                 mNavigator.removeAgent(mWorld.getPathfindingAgentBounds(ptr));
                 mRendering.removeActorPath(ptr);
-                mPhysics->remove(ptr);
+                mPhysics->queueBodyRemoval(ptr);
             }
             else
                 ptr.mRef->mData.mPhysicsPostponed = false;
@@ -406,8 +415,10 @@ namespace MWWorld
         if (cell->getCell()->isExterior())
         {
             mNavigator.removeHeightfield(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
-            mPhysics->removeHeightField(cellX, cellY);
+            mPhysics->queueHeightFieldRemoval(cellX, cellY);
         }
+
+        mPhysics->flushBodyRemovals();
 
         if (cell->getCell()->hasWater())
             mNavigator.removeWater(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
@@ -1057,8 +1068,13 @@ namespace MWWorld
         const bool isInterior = !cell.isExterior();
         InsertVisitor insertVisitor(cell, loadingListener);
         cell.forEach(insertVisitor);
+
+        // Use batch addition for efficient broadphase construction (per Jolt best practices)
+        mPhysics->beginBatchAdd();
         insertVisitor.insert(
             [&](const MWWorld::Ptr& ptr) { addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering); });
+        mPhysics->endBatchAdd();
+
         insertVisitor.insert([&](const MWWorld::Ptr& ptr) {
             addObject(ptr, mWorld, *mPhysics, mLowestPoint, isInterior, mNavigator, navigatorUpdateGuard);
         });

@@ -63,6 +63,14 @@ namespace MWPhysics
         void destroyCollisionObject(JPH::Body* collisionObject);
         JPH::Body* createPhysicsBody(JPH::BodyCreationSettings& settings);
 
+        // Batch operations for efficient bulk body management (per Jolt best practices)
+        // Call beginBatchAdd() before adding multiple bodies, then endBatchAdd() when done
+        void beginBatchAdd();
+        void endBatchAdd();
+
+        // Optimize broadphase structure (call after bulk additions)
+        void optimizeBroadPhase();
+
         std::shared_mutex& getSimulationMutex() { return mSimulationMutex; }
 
         // Scripted collisions expire once per render frame, including frames with no physics step.
@@ -134,6 +142,10 @@ namespace MWPhysics
         bool mHasPendingTimingStats;
 
         JPH::JobSystem::Barrier* mSimulationBarrier;
+
+        // Batch operation state
+        bool mBatchAddInProgress = false;
+        std::vector<JPH::BodyID> mPendingAddBodies;
     };
 
 }

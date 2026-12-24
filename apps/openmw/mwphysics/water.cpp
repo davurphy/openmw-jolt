@@ -20,12 +20,18 @@ namespace MWPhysics
             osg::Quat(0.f, 0.f, 0.f, 1.f), Layers::WATER);
 
         mPhysicsBody = mTaskScheduler->createPhysicsBody(bodyCreationSettings);
-        mTaskScheduler->addCollisionObject(mPhysicsBody, false);
+        if (mPhysicsBody != nullptr)
+        {
+            mTaskScheduler->addCollisionObject(mPhysicsBody, false);
+        }
     }
 
     MWWater::~MWWater()
     {
-        mTaskScheduler->removeCollisionObject(mPhysicsBody);
-        mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        if (mPhysicsBody != nullptr)
+        {
+            mTaskScheduler->removeCollisionObject(mPhysicsBody);
+            mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        }
     }
 }

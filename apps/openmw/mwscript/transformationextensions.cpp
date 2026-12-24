@@ -3,6 +3,8 @@
 #include <components/sceneutil/positionattitudetransform.hpp>
 
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadingr.hpp>
+#include <components/esm3/loadmisc.hpp>
 
 #include <components/esm/util.hpp>
 
@@ -11,6 +13,8 @@
 #include <components/interpreter/interpreter.hpp>
 #include <components/interpreter/opcodes.hpp>
 #include <components/interpreter/runtime.hpp>
+
+#include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
@@ -39,6 +43,16 @@ namespace MWScript
             MWBase::Environment::get().getWorld()->getActorsStandingOn(ptr, actors);
             for (auto& actor : actors)
                 MWBase::Environment::get().getWorld()->moveObjectBy(actor, diff, false);
+        }
+
+        bool shouldPostponePhysics(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.getClass().isActor())
+                return false;
+            // Movable items have to fall and collide right away
+            const bool isDynamic = Settings::physics().mEnableDynamicObjects
+                && (ptr.getType() == ESM::Miscellaneous::sRecordId || ptr.getType() == ESM::Ingredient::sRecordId);
+            return !isDynamic;
         }
 
         template <class R>
@@ -531,7 +545,7 @@ namespace MWScript
                 pos.rot[0] = pos.rot[1] = 0;
                 pos.rot[2] = osg::DegreesToRadians(zRotDegrees);
                 MWWorld::ManualRef ref(*MWBase::Environment::get().getESMStore(), itemID);
-                ref.getPtr().mRef->mData.mPhysicsPostponed = !ref.getPtr().getClass().isActor();
+                ref.getPtr().mRef->mData.mPhysicsPostponed = shouldPostponePhysics(ref.getPtr());
                 ref.getPtr().getCellRef().setPosition(pos);
                 MWWorld::Ptr placed = MWBase::Environment::get().getWorld()->placeObject(ref.getPtr(), store, pos);
                 placed.getClass().adjustPosition(placed, true);
@@ -577,7 +591,7 @@ namespace MWScript
                 pos.rot[0] = pos.rot[1] = 0;
                 pos.rot[2] = osg::DegreesToRadians(zRotDegrees);
                 MWWorld::ManualRef ref(*MWBase::Environment::get().getESMStore(), itemID);
-                ref.getPtr().mRef->mData.mPhysicsPostponed = !ref.getPtr().getClass().isActor();
+                ref.getPtr().mRef->mData.mPhysicsPostponed = shouldPostponePhysics(ref.getPtr());
                 ref.getPtr().getCellRef().setPosition(pos);
                 MWWorld::Ptr placed = MWBase::Environment::get().getWorld()->placeObject(ref.getPtr(), store, pos);
                 placed.getClass().adjustPosition(placed, true);
@@ -615,7 +629,7 @@ namespace MWScript
                 {
                     // create item
                     MWWorld::ManualRef ref(*MWBase::Environment::get().getESMStore(), itemID, 1);
-                    ref.getPtr().mRef->mData.mPhysicsPostponed = !ref.getPtr().getClass().isActor();
+                    ref.getPtr().mRef->mData.mPhysicsPostponed = shouldPostponePhysics(ref.getPtr());
 
                     MWWorld::Ptr ptr = MWBase::Environment::get().getWorld()->safePlaceObject(
                         ref.getPtr(), actor, actor.getCell(), direction, distance);

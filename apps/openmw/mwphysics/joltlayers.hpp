@@ -81,6 +81,7 @@ namespace MWPhysics
                     return BroadPhaseLayers::DEBRIS;
                 case Layers::ACTOR:
                 case Layers::PROJECTILE:
+                case Layers::DYNAMIC_WORLD:
                     return BroadPhaseLayers::MOVING;
             }
             return BroadPhaseLayers::WORLD;
@@ -113,18 +114,34 @@ namespace MWPhysics
         {
             switch (objectLayer)
             {
+                // Static geometry should collide with moving objects and debris
                 case Layers::WORLD:
+                case Layers::HEIGHTMAP:
+                    return broadPhaseLayer == BroadPhaseLayers::MOVING || broadPhaseLayer == BroadPhaseLayers::DEBRIS;
+
+                // Water should collide with moving objects (for water walking detection, etc.)
+                case Layers::WATER:
                     return broadPhaseLayer == BroadPhaseLayers::MOVING;
+
+                // Dynamic/moving layers should collide with static world, other moving objects, and sensors
                 case Layers::ACTOR:
                 case Layers::PROJECTILE:
+                case Layers::DYNAMIC_WORLD:
                     return broadPhaseLayer == BroadPhaseLayers::WORLD || broadPhaseLayer == BroadPhaseLayers::MOVING
                         || broadPhaseLayer == BroadPhaseLayers::SENSOR;
+
+                // Doors should collide with moving objects and debris
                 case Layers::DOOR:
-                    return broadPhaseLayer == BroadPhaseLayers::DEBRIS || broadPhaseLayer == BroadPhaseLayers::MOVING;
+                    return broadPhaseLayer == BroadPhaseLayers::MOVING || broadPhaseLayer == BroadPhaseLayers::DEBRIS;
+
+                // Debris (ragdolls) should collide with static world and moving objects
                 case Layers::DEBRIS:
-                    return broadPhaseLayer == BroadPhaseLayers::WORLD;
+                    return broadPhaseLayer == BroadPhaseLayers::WORLD || broadPhaseLayer == BroadPhaseLayers::MOVING;
+
+                // Sensors should collide with moving objects and other sensors
                 case Layers::SENSOR:
                     return broadPhaseLayer == BroadPhaseLayers::MOVING || broadPhaseLayer == BroadPhaseLayers::SENSOR;
+
                 default:
                     return false;
             }
@@ -145,13 +162,22 @@ namespace MWPhysics
                 // Static layers should collide with dynamic layers
                 case Layers::DOOR:
                 case Layers::WORLD:
-                case Layers::WATER:
                 case Layers::HEIGHTMAP:
                     return inObject2 == Layers::DYNAMIC_WORLD || inObject2 == Layers::ACTOR
                         || inObject2 == Layers::PROJECTILE || inObject2 == Layers::DEBRIS;
 
-                // Any dynamic/moving layers should collide with all static geometry, sensors and other dynamics
+                // Water collides with actors and projectiles, but NOT dynamic objects (they use buoyancy)
+                case Layers::WATER:
+                    return inObject2 == Layers::ACTOR || inObject2 == Layers::PROJECTILE;
+
+                // Dynamic world objects should NOT collide with water - they use buoyancy forces instead
                 case Layers::DYNAMIC_WORLD:
+                    return inObject2 == Layers::WORLD || inObject2 == Layers::HEIGHTMAP || inObject2 == Layers::DOOR
+                        || inObject2 == Layers::ACTOR || inObject2 == Layers::PROJECTILE
+                        || inObject2 == Layers::DYNAMIC_WORLD || inObject2 == Layers::SENSOR
+                        || inObject2 == Layers::DEBRIS;
+
+                // Actors and projectiles collide with water (for water walking, projectile stopping)
                 case Layers::PROJECTILE:
                 case Layers::ACTOR:
                     return inObject2 == Layers::WORLD || inObject2 == Layers::HEIGHTMAP || inObject2 == Layers::DOOR
@@ -162,9 +188,10 @@ namespace MWPhysics
                 case Layers::SENSOR:
                     return inObject2 == Layers::SENSOR || inObject2 == Layers::PROJECTILE || inObject2 == Layers::ACTOR;
 
-                // Debris layer should only collide with static world for performance
+                // Debris (ragdolls) should collide with static world and dynamic objects
                 case Layers::DEBRIS:
-                    return inObject2 == Layers::WORLD || inObject2 == Layers::HEIGHTMAP;
+                    return inObject2 == Layers::WORLD || inObject2 == Layers::HEIGHTMAP || inObject2 == Layers::DOOR
+                        || inObject2 == Layers::DYNAMIC_WORLD;
 
                 default:
                     return false;

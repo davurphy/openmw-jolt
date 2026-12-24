@@ -34,6 +34,7 @@ namespace MWPhysics
         , mMeshTranslation(shape.mCollisionBox.mCenter)
         , mOriginalHalfExtents(shape.mCollisionBox.mExtents)
         , mScale({ 1.0f, 1.0f, 1.0f })
+        , mPositionOffset(0.f, 0.f, 0.f)
         , mStuckFrames(0)
         , mLastStuckPosition{ 0, 0, 0 }
         , mForce(0.f, 0.f, 0.f)
@@ -120,14 +121,22 @@ namespace MWPhysics
         bodyCreationSettings.mEnhancedInternalEdgeRemoval = true;
 
         mPhysicsBody = mTaskScheduler->createPhysicsBody(bodyCreationSettings);
-        mPhysicsBody->SetUserData(reinterpret_cast<uintptr_t>(this));
-        mTaskScheduler->addCollisionObject(mPhysicsBody, true);
+        if (mPhysicsBody != nullptr)
+        {
+            mPhysicsBody->SetUserData(reinterpret_cast<uintptr_t>(this));
+            mTaskScheduler->addCollisionObject(mPhysicsBody, true);
+        }
     }
 
     Actor::~Actor()
     {
-        mTaskScheduler->removeCollisionObject(mPhysicsBody);
-        mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        if (mPhysicsBody != nullptr)
+        {
+            // Clear UserData before destroying to prevent dangling pointer access
+            mPhysicsBody->SetUserData(0);
+            mTaskScheduler->removeCollisionObject(mPhysicsBody);
+            mTaskScheduler->destroyCollisionObject(mPhysicsBody);
+        }
     }
 
     void Actor::enableCollisionMode(bool collision)
@@ -152,7 +161,7 @@ namespace MWPhysics
     JPH::ObjectLayer Actor::getCollisionMask() const
     {
         std::scoped_lock lock(mMutex);
-        JPH::ObjectLayer collisionMask = Layers::WORLD | Layers::HEIGHTMAP;
+        JPH::ObjectLayer collisionMask = Layers::WORLD | Layers::HEIGHTMAP | Layers::DYNAMIC_WORLD;
         if (mExternalCollisionMode)
             collisionMask |= Layers::ACTOR | Layers::PROJECTILE | Layers::DOOR;
         if (mCanWaterWalk)
@@ -353,5 +362,4 @@ namespace MWPhysics
         tracer.doTrace(getPhysicsBody(), startingPosition, destinationPosition, physicsSystem, getCollisionMask());
         return (tracer.mFraction >= 1.0f);
     }
-
 }

@@ -1734,7 +1734,8 @@ namespace MWMechanics
 
                 if (!inRange)
                 {
-                    actor.getPtr().getRefData().getBaseNode()->setNodeMask(0);
+                    if (osg::Group* baseNode = actor.getPtr().getRefData().getBaseNode())
+                        baseNode->setNodeMask(0);
                     world->setActorActive(actor.getPtr(), false);
                     continue;
                 }
@@ -1753,7 +1754,10 @@ namespace MWMechanics
                     continue;
                 }
 
-                actor.getPtr().getRefData().getBaseNode()->setNodeMask(MWRender::Mask_Actor);
+                osg::Group* const baseNode = actor.getPtr().getRefData().getBaseNode();
+                if (baseNode == nullptr)
+                    continue; // can happen during cell transitions
+                baseNode->setNodeMask(MWRender::Mask_Actor);
                 world->setActorCollisionMode(actor.getPtr(), true,
                     !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDeathAnimationFinished());
 
@@ -1827,6 +1831,7 @@ namespace MWMechanics
             if (iter->second->getCharacterController().isDead())
             {
                 // Actor has been resurrected. Notify the CharacterController and re-enable collision.
+                MWBase::Environment::get().getWorld()->removeActorRagdoll(iter->second->getPtr());
                 MWBase::Environment::get().getWorld()->enableActorCollision(iter->second->getPtr(), true);
                 iter->second->getCharacterController().resurrect();
             }
@@ -1860,6 +1865,13 @@ namespace MWMechanics
 
                 if (cls.isEssential(actor.getPtr()))
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sKilledEssential}");
+
+                // With a ragdoll there is no death animation left to wait for, so the next update finishes the death.
+                if (actor.getPtr() != getPlayer())
+                {
+                    const osg::Vec3f impulse(0.f, 0.f, -500.f); // a small push down to start the fall
+                    MWBase::Environment::get().getWorld()->activateActorRagdoll(actor.getPtr(), impulse);
+                }
             }
             else if (killResult == CharacterController::Result_DeathAnimJustFinished)
             {

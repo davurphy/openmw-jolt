@@ -1195,6 +1195,10 @@ namespace MWMechanics
         const auto world = MWBase::Environment::get().getWorld();
         if (world->isInStorm())
         {
+            // Safety check: getBaseNode() can be null during cell transitions
+            if (!mPtr.getRefData().getBaseNode())
+                return;
+
             osg::Vec3f stormDirection = world->getStormDirection();
             osg::Vec3f characterDirection = mPtr.getRefData().getBaseNode()->getAttitude() * osg::Vec3f(0, 1, 0);
             stormDirection.normalize();
@@ -2480,8 +2484,14 @@ namespace MWMechanics
             }
         }
 
-        osg::Vec3f movementFromAnimation
-            = mAnimation->runAnimation(mSkipAnim && !isScriptedAnimPlaying() ? 0.f : duration);
+        // Skip animation updates if ragdoll is active - ragdoll controls the bones now
+        const bool hasRagdoll = cls.isActor() && world->hasRagdoll(mPtr);
+
+        osg::Vec3f movementFromAnimation = osg::Vec3f();
+        if (!hasRagdoll)
+        {
+            movementFromAnimation = mAnimation->runAnimation(mSkipAnim && !isScriptedAnimPlaying() ? 0.f : duration);
+        }
 
         if (mPtr.getClass().isActor() && !isScriptedAnimPlaying())
         {
@@ -2873,6 +2883,10 @@ namespace MWMechanics
         // Keeping track of when to stop a continuous VFX seems to be very difficult to do inside the spells code,
         // as it's extremely spread out (ActiveSpells, Spells, InventoryStore effects, etc...) so we do it here.
 
+        // Animation may be null if the actor was invalidated during cell transition
+        if (!mAnimation)
+            return;
+
         // Stop any effects that are no longer active
         std::vector<std::string_view> effects = mAnimation->getLoopingEffects();
 
@@ -2895,6 +2909,10 @@ namespace MWMechanics
     void CharacterController::updateMagicEffects() const
     {
         if (!mPtr.getClass().isActor())
+            return;
+
+        // Animation may be null if the actor was invalidated during cell transition
+        if (!mAnimation)
             return;
 
         float light = mPtr.getClass()

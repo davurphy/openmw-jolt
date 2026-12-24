@@ -19,6 +19,7 @@
 
 #include "actor.hpp"
 #include "constants.hpp"
+#include "dynamicobject.hpp"
 #include "joltfilters.hpp"
 #include "joltlayers.hpp"
 #include "object.hpp"
@@ -33,10 +34,33 @@
 
 namespace MWPhysics
 {
-    static bool isActor(const JPH::Body* obj)
+    static bool isDynamicObjectLayer(JPH::ObjectLayer layer)
     {
-        assert(obj);
-        return obj->GetObjectLayer() == Layers::ACTOR;
+        return layer == Layers::DYNAMIC_WORLD;
+    }
+
+    // Push a movable object that an actor walks into, up to the actor's own speed
+    static void pushDynamicObject(
+        JPH::BodyID hitBodyID, const osg::Vec3f& velocity, const JPH::PhysicsSystem* physicsSystem)
+    {
+        osg::Vec3f direction(velocity.x(), velocity.y(), 0.f);
+        const float speed = direction.normalize();
+        if (speed < 1.f)
+            return;
+
+        DynamicObject* object = nullptr;
+        {
+            // The body may have been removed since the trace; the lock fails then
+            JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), hitBodyID);
+            if (!lock.Succeeded() || !isDynamicObjectLayer(lock.GetBody().GetObjectLayer()))
+                return;
+            object = Misc::Convert::toPointerFromUserData<DynamicObject>(lock.GetBody().GetUserData());
+        }
+
+        // Objects are only destroyed while no simulation is running, so this is safe after the lock is released, which
+        // it must be because push() takes the same lock.
+        if (object != nullptr)
+            object->push(direction, speed);
     }
 
     namespace
@@ -261,7 +285,13 @@ namespace MWPhysics
             osg::Vec3f oldPosition = newPosition;
             bool usedStepLogic = false;
 
-            if (!isActor(tracer.mHitObject))
+            // Push dynamic objects when we collide with them
+            if (!tracer.mHitBodyID.IsInvalid() && isDynamicObjectLayer(tracer.mHitObjectLayer))
+                pushDynamicObject(tracer.mHitBodyID, velocity, physicsSystem);
+
+            // Check if we hit an actor (use layer since we only have BodyID now)
+            bool hitActor = (tracer.mHitObjectLayer == Layers::ACTOR);
+            if (!hitActor)
             {
                 if (hitHeight < Constants::sStepSizeUp)
                 {
@@ -271,13 +301,24 @@ namespace MWPhysics
                         newPosition, velocity, remainingTime, seenGround, iterations == 0, collisionMask);
                 }
 
-                if (tracer.mHitObject->GetObjectLayer() != Layers::WATER)
+                if (tracer.mHitObjectLayer != Layers::WATER && tracer.mHitObjectLayer != Layers::DYNAMIC_WORLD)
                 {
-                    Object* hitObject = Misc::Convert::toPointerFromUserData<Object>(tracer.mHitObject->GetUserData());
-                    if (hitObject != nullptr)
+                    // For static objects, we need to record script collisions
+                    JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), tracer.mHitBodyID);
+                    if (lock.Succeeded())
                     {
-                        hitObject->addCollision(
-                            actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
+                        const JPH::Body& body = lock.GetBody();
+                        // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
+                        uintptr_t userData = body.GetUserData();
+                        if (userData != 0)
+                        {
+                            Object* hitObject = Misc::Convert::toPointerFromUserData<Object>(userData);
+                            if (hitObject != nullptr)
+                            {
+                                hitObject->addCollision(
+                                    actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
+                            }
+                        }
                     }
                 }
             }
@@ -406,14 +447,16 @@ namespace MWPhysics
             tracer.doTrace(actor.mPhysicsBody, newPosition, to, physicsSystem, collisionMask, actor.mIsOnGround);
             if (tracer.mFraction < 1.0f)
             {
-                if (!isActor(tracer.mHitObject))
+                // Check if we hit an actor using the layer
+                bool groundIsActor = (tracer.mHitObjectLayer == Layers::ACTOR);
+                if (!groundIsActor)
                 {
                     isOnGround = true;
                     isOnSlope = !isWalkableSlope(tracer.mPlaneNormal);
                     if (!actor.mFlying)
-                        actor.mStandingOn = tracer.mHitObject->GetID();
+                        actor.mStandingOn = tracer.mHitBodyID;
 
-                    if (tracer.mHitObject->GetObjectLayer() == Layers::WATER)
+                    if (tracer.mHitObjectLayer == Layers::WATER)
                         actor.mWalkingOnWater = true;
                     if (!actor.mFlying && !isOnSlope)
                     {
