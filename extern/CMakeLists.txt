@@ -37,10 +37,16 @@ if(NOT OPENMW_USE_SYSTEM_JOLT)
     # and will enable floating point exceptions during simulation to detect divisions by zero. 
     set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF)
 
+    # OpenMW does not use Jolt's GPU compute (hair simulation), so do not look for the graphics APIs or a shader compiler.
+    set(JPH_USE_DX12 OFF)
+    set(JPH_USE_VK OFF)
+    set(JPH_USE_MTL OFF)
+    set(JPH_USE_CPU_COMPUTE OFF)
+
     include(FetchContent)
     FetchContent_Declare(joltphysics
-        URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.5.0.zip
-        URL_HASH SHA512=52d6013a9bd38f31e73a308b8a5355df8a59d53d28a7823699d090f8e632ac0af58f1f7ecce342927cbe269b0aeae0656ea57f876a8e8f489024211bb52196a4
+        URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.zip
+        URL_HASH SHA512=46741d9a0f037ea39811f653ea77df4e4e155feebb210df1ec0298a8eb18396eca65a8ac313d6373d696cea1e0c85f17c0cfbb6f771989bc0d661b41f773c902
         SOURCE_DIR fetched/joltphysics
         SOURCE_SUBDIR Build
         SYSTEM EXCLUDE_FROM_ALL

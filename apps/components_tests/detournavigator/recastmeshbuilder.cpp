@@ -150,25 +150,26 @@ namespace
             mObjectTransform);
         const auto recastMesh = std::move(builder).create(mVersion);
 
-        EXPECT_EQ(recastMesh->getMesh().getVertices(),
-            std::vector<float>({
-                -1.5, 0.0, -1.5, // vertex 0
-                -1.5, 0.0, -0.5, // vertex 1
-                -1.5, 0.0, 0.5, // vertex 2
-                -1.5, 0.0, 1.5, // vertex 3
-                -0.5, 0.0, -1.5, // vertex 4
-                -0.5, 0.0, -0.5, // vertex 5
-                -0.5, 0.0, 0.5, // vertex 6
-                -0.5, 0.0, 1.5, // vertex 7
-                0.5, 0.0, -1.5, // vertex 8
-                0.5, 0.0, -0.5, // vertex 9
-                0.5, 0.0, 0.5, // vertex 10
-                0.5, 0.0, 1.5, // vertex 11
-                1.5, 0.0, -1.5, // vertex 12
-                1.5, 0.0, -0.5, // vertex 13
-                1.5, 0.0, 0.5, // vertex 14
-                1.5, 0.0, 1.5, // vertex 15
-            }))
+        // Jolt stores compressed heights, so a flat field can come back a tiny fraction away from zero.
+        const std::vector<float> expectedVertices({
+            -1.5, 0.0, -1.5, // vertex 0
+            -1.5, 0.0, -0.5, // vertex 1
+            -1.5, 0.0, 0.5, // vertex 2
+            -1.5, 0.0, 1.5, // vertex 3
+            -0.5, 0.0, -1.5, // vertex 4
+            -0.5, 0.0, -0.5, // vertex 5
+            -0.5, 0.0, 0.5, // vertex 6
+            -0.5, 0.0, 1.5, // vertex 7
+            0.5, 0.0, -1.5, // vertex 8
+            0.5, 0.0, -0.5, // vertex 9
+            0.5, 0.0, 0.5, // vertex 10
+            0.5, 0.0, 1.5, // vertex 11
+            1.5, 0.0, -1.5, // vertex 12
+            1.5, 0.0, -0.5, // vertex 13
+            1.5, 0.0, 0.5, // vertex 14
+            1.5, 0.0, 1.5, // vertex 15
+        });
+        EXPECT_THAT(recastMesh->getMesh().getVertices(), Pointwise(FloatNear(1e-6f), expectedVertices))
             << recastMesh->getMesh().getVertices();
         EXPECT_EQ(recastMesh->getMesh().getIndices(),
             std::vector<int>({ 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 4, 5, 9, 4, 9, 8, 5, 6, 10, 5, 10,
