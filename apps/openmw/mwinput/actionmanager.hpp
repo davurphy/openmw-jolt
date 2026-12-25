@@ -40,7 +40,7 @@ namespace MWInput
 
     private:
         void handleGuiArrowKey(int action);
-        void tryGrabObject();
+        bool tryGrabObject();
 
         BindingsManager* mBindingsManager;
         std::function<void()> mTakeScreenshot;
@@ -50,8 +50,8 @@ namespace MWInput
         // Object grab state
         bool mActivateHeld = false;
         float mActivateHoldTime = 0.0f;
-        static constexpr float sGrabHoldThreshold = 0.2f;  // Time in seconds to distinguish tap from hold
-        bool mGrabAttempted = false;  // Whether we've tried to grab during this hold
+        static constexpr float sGrabHoldThreshold = 0.2f; // Time in seconds to distinguish tap from hold
+        bool mGrabAttempted = false; // Whether we've tried to grab during this hold
     };
 }
 #endif

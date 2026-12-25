@@ -358,8 +358,7 @@ namespace
         EXPECT_EQ(*result, expected);
     }
 
-    TEST_F(
-        TestJoltNifLoader, for_root_and_two_children_where_both_with_bounds_but_one_is_bounding_box_use_bounding_box)
+    TEST_F(TestJoltNifLoader, for_root_and_two_children_where_both_with_bounds_but_one_is_bounding_box_use_bounding_box)
     {
         mNode.mName = "Bounding Box";
         mNode.mBounds.mType = Nif::BoundingVolume::Type::BOX_BV;
@@ -390,8 +389,8 @@ namespace
         EXPECT_EQ(*result, expected);
     }
 
-    TEST_F(TestJoltNifLoader,
-        for_root_and_two_children_where_both_with_bounds_but_second_is_bounding_box_use_bounding_box)
+    TEST_F(
+        TestJoltNifLoader, for_root_and_two_children_where_both_with_bounds_but_second_is_bounding_box_use_bounding_box)
     {
         mNode.mBounds.mType = Nif::BoundingVolume::Type::BOX_BV;
         mNode.mBounds.mBox.mExtents = osg::Vec3f(1, 2, 3);
@@ -448,7 +447,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -466,7 +466,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -483,7 +484,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -502,7 +504,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -520,7 +523,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } }, { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } },
+                  { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -539,7 +544,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -556,7 +562,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { mTransform, 3, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { mTransform, 3, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -577,7 +584,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { mTransformScale4, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { mTransformScale4, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -603,7 +611,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { mTransform, 3, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } }, { mTransform, 3, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { mTransform, 3, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } },
+                  { mTransform, 3, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -627,7 +637,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { mTransformScale4, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { mTransformScale4, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -657,7 +668,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { mTransformScale4, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } }, { mTransformScale4, 12, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { mTransformScale4, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } },
+                  { mTransformScale4, 12, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
         expected.mAnimatedShapes = { { -1, 1 } };
 
         EXPECT_EQ(*result, expected);
@@ -676,7 +689,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } }, { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } },
+                  { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -696,7 +711,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mAvoidCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mAvoidCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -737,8 +753,8 @@ namespace
         EXPECT_EQ(*result, expected);
     }
 
-    TEST_F(TestJoltNifLoader,
-        for_root_node_with_extra_data_string_equal_ncc_should_return_shape_with_cameraonly_collision)
+    TEST_F(
+        TestJoltNifLoader, for_root_node_with_extra_data_string_equal_ncc_should_return_shape_with_cameraonly_collision)
     {
         mNiStringExtraData.mData = "NCC__";
         mNiStringExtraData.mRecordType = Nif::RC_NiStringExtraData;
@@ -753,7 +769,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         expected.mVisualCollisionType = Resource::VisualCollisionType::Camera;
 
@@ -777,7 +794,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mVisualCollisionType = Resource::VisualCollisionType::Camera;
 
         EXPECT_EQ(*result, expected);
@@ -799,7 +817,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mVisualCollisionType = Resource::VisualCollisionType::Default;
 
         EXPECT_EQ(*result, expected);
@@ -822,7 +841,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mVisualCollisionType = Resource::VisualCollisionType::Default;
 
         EXPECT_EQ(*result, expected);
@@ -843,7 +863,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -871,7 +892,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mVisualCollisionType = Resource::VisualCollisionType::Camera;
 
         EXPECT_EQ(*result, expected);
@@ -927,7 +949,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) }, { osg::Vec3f(1, 0, 0), osg::Vec3f(0, 1, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape = { { Transform{}, 1,
+            { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) },
+                { osg::Vec3f(1, 0, 0), osg::Vec3f(0, 1, 0), osg::Vec3f(1, 1, 0) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -1011,7 +1035,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -1035,7 +1060,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { mTransformScale2, 8, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } }, { mTransformScale3, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
+        expected.mCollisionShape
+            = { { mTransformScale2, 8, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } },
+                  { mTransformScale3, 12, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } } };
         expected.mAnimatedShapes = { { -1, 0 } };
 
         EXPECT_EQ(*result, expected);
@@ -1085,7 +1112,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -1112,7 +1140,9 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } }, { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(1, 1, 0) } } },
+                  { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -1143,7 +1173,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
 
         EXPECT_EQ(*result, expected);
     }
@@ -1184,7 +1215,8 @@ namespace
         const auto result = mLoader.load(file);
 
         ExpectedShape expected;
-        expected.mCollisionShape = { { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
+        expected.mCollisionShape
+            = { { Transform{}, 1, { { osg::Vec3f(0, 0, 1), osg::Vec3f(1, 0, 1), osg::Vec3f(1, 1, 1) } } } };
 
         EXPECT_EQ(*result, expected);
     }

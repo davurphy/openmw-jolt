@@ -65,6 +65,7 @@ namespace Resource
     };
 
     // An instance of a PhysicsShape that may have its own unique scaling set on collision shapes.
+    // An animated shape is cloned, so that its parts can be moved without affecting other instances.
     // Vertex data is shallow-copied where possible. A shared_ptr to the original shape is held to keep vertex pointers
     // intact.
     class PhysicsShapeInstance : public PhysicsShape

@@ -38,10 +38,10 @@ namespace MWPhysics
         // Dynamic objects in the world, i.e sweet roll
         static constexpr JPH::ObjectLayer DYNAMIC_WORLD = 1 << 8;
 
-        // Debris collides only with WORLD/HEIGHTMAP, useful for corpses and effects
+        // Ragdolls, and the bodies of dead actors. Collides with WORLD, HEIGHTMAP, DOOR and DYNAMIC_WORLD.
         static constexpr JPH::ObjectLayer DEBRIS = 1 << 9;
 
-        // Sensors only collide with DYNAMIC_WORLD objects
+        // For bodies that only report overlaps. Nothing uses this layer yet.
         static constexpr JPH::ObjectLayer SENSOR = 1 << 10;
     }
 
@@ -87,16 +87,12 @@ namespace MWPhysics
             return BroadPhaseLayers::WORLD;
         }
 
+        // Jolt's profiler asks for these names, but OpenMW does not show its output
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
         virtual const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override
         {
             switch ((JPH::BroadPhaseLayer::Type)inLayer)
             {
-                // case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::WORLD:    return "WORLD";
-                // case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::DYNAMIC_WORLD:        return "DYNAMIC_WORLD";
-                // case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::DEBRIS:        return "DEBRIS";
-                // case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::SENSOR:        return "SENSOR";
-                // case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::UNUSED:        return "UNUSED";
                 default:
                     return "INVALID";
             }
@@ -123,12 +119,17 @@ namespace MWPhysics
                 case Layers::WATER:
                     return broadPhaseLayer == BroadPhaseLayers::MOVING;
 
-                // Dynamic/moving layers should collide with static world, other moving objects, and sensors
+                // Actors and projectiles should collide with static world, moving objects and sensors
                 case Layers::ACTOR:
                 case Layers::PROJECTILE:
-                case Layers::DYNAMIC_WORLD:
                     return broadPhaseLayer == BroadPhaseLayers::WORLD || broadPhaseLayer == BroadPhaseLayers::MOVING
                         || broadPhaseLayer == BroadPhaseLayers::SENSOR;
+
+                // Movable objects also collide with debris. Jolt only searches from the active body, so without this
+                // they would fall through a ragdoll that is asleep.
+                case Layers::DYNAMIC_WORLD:
+                    return broadPhaseLayer == BroadPhaseLayers::WORLD || broadPhaseLayer == BroadPhaseLayers::MOVING
+                        || broadPhaseLayer == BroadPhaseLayers::SENSOR || broadPhaseLayer == BroadPhaseLayers::DEBRIS;
 
                 // Doors should collide with moving objects and debris
                 case Layers::DOOR:
@@ -155,8 +156,8 @@ namespace MWPhysics
     public:
         virtual bool ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const override
         {
-            // NOTE: This doesn't filter against actor/object collison masks, for that we use body filters and/or
-            // contact validation callbacks Rather this is a high level group->group check
+            // This is only a check of layer against layer. The collision masks of actors and objects are checked by
+            // body filters and contact validation callbacks.
             switch (inObject1)
             {
                 // Static layers should collide with dynamic layers
@@ -184,11 +185,11 @@ namespace MWPhysics
                         || inObject2 == Layers::WATER || inObject2 == Layers::ACTOR || inObject2 == Layers::PROJECTILE
                         || inObject2 == Layers::DYNAMIC_WORLD || inObject2 == Layers::SENSOR;
 
-                // Sensors should collide with other sensors, actors and projectiles (not dynamic objects)
+                // Sensors should collide with other sensors, actors and projectiles
                 case Layers::SENSOR:
                     return inObject2 == Layers::SENSOR || inObject2 == Layers::PROJECTILE || inObject2 == Layers::ACTOR;
 
-                // Debris (ragdolls) should collide with static world and dynamic objects
+                // Debris (ragdolls) should collide with static world, doors and dynamic objects
                 case Layers::DEBRIS:
                     return inObject2 == Layers::WORLD || inObject2 == Layers::HEIGHTMAP || inObject2 == Layers::DOOR
                         || inObject2 == Layers::DYNAMIC_WORLD;

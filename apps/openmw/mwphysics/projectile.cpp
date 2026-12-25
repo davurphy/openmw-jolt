@@ -117,10 +117,23 @@ namespace MWPhysics
                     return false;
                 break;
             }
+            case Layers::DYNAMIC_WORLD:
+            {
+                // Bodies must not be changed here, so remember it for later
+                std::scoped_lock lock(mMutex);
+                mPassedObjects.push_back({ withBody.GetID(), Misc::Convert::toOsg(mPhysicsBody->GetLinearVelocity()) });
+                return false;
+            }
         }
 
         // Allow the collisions and gather contacts
         return true;
+    }
+
+    std::vector<Projectile::PassedObject> Projectile::takePassedObjects()
+    {
+        std::scoped_lock lock(mMutex);
+        return std::exchange(mPassedObjects, {});
     }
 
     void Projectile::onContactAdded(

@@ -48,9 +48,7 @@ namespace MWPhysics
             osg::Quat rot = m.getRotate();
             osg::Vec3f trans = m.getTrans();
             return JPH::Mat44::sRotationTranslation(
-                Misc::Convert::toJolt(rot),
-                Misc::Convert::toJolt<JPH::Vec3>(trans)
-            );
+                Misc::Convert::toJolt(rot), Misc::Convert::toJolt<JPH::Vec3>(trans));
         }
 
         // Convert Jolt Mat44 to OSG matrix
@@ -84,12 +82,8 @@ namespace MWPhysics
     RagdollSkeletonMapper::RagdollSkeletonMapper() = default;
     RagdollSkeletonMapper::~RagdollSkeletonMapper() = default;
 
-    bool RagdollSkeletonMapper::initialize(
-        SceneUtil::Skeleton* osgSkeleton,
-        const JPH::Skeleton* joltSkeleton,
-        JPH::Ragdoll* ragdoll,
-        JPH::PhysicsSystem* physicsSystem,
-        const osg::Matrix& skeletonRootTransform)
+    bool RagdollSkeletonMapper::initialize(SceneUtil::Skeleton* osgSkeleton, const JPH::Skeleton* joltSkeleton,
+        JPH::Ragdoll* ragdoll, JPH::PhysicsSystem* physicsSystem, const osg::Matrix& skeletonRootTransform)
     {
         if (!osgSkeleton || !joltSkeleton || !ragdoll || !physicsSystem)
         {
@@ -112,8 +106,6 @@ namespace MWPhysics
             return false;
         }
 
-        Log(Debug::Debug) << "RagdollSkeletonMapper: Collected " << mOsgBones.size() << " OSG bones";
-
         // Step 2: Build the animation skeleton that mirrors OSG structure
         buildAnimationSkeleton();
 
@@ -123,11 +115,7 @@ namespace MWPhysics
         // Step 4: Initialize the Jolt SkeletonMapper
         // SkeletonMapper maps from skeleton1 (ragdoll, low-detail) to skeleton2 (animation, high-detail)
         mMapper.Initialize(
-            mRagdollSkeleton,
-            mRagdollNeutralPose.data(),
-            mAnimationSkeleton,
-            mAnimationNeutralPose.data()
-        );
+            mRagdollSkeleton, mRagdollNeutralPose.data(), mAnimationSkeleton, mAnimationNeutralPose.data());
 
         // Step 5: Lock translations to prevent stretching
         mMapper.LockAllTranslations(mAnimationSkeleton, mAnimationNeutralPose.data());
@@ -136,51 +124,6 @@ namespace MWPhysics
         mRagdollPoseBuffer.resize(mRagdollSkeleton->GetJointCount());
         mAnimationPoseBuffer.resize(mAnimationSkeleton->GetJointCount());
         mAnimationLocalBuffer.resize(mAnimationSkeleton->GetJointCount());
-
-        // Log mapping info
-        Log(Debug::Debug) << "RagdollSkeletonMapper: Initialized with "
-                         << mMapper.GetMappings().size() << " direct mappings, "
-                         << mMapper.GetChains().size() << " chains, "
-                         << mMapper.GetUnmapped().size() << " unmapped joints";
-
-        // Log neutral pose comparison for debugging
-        logNeutralPoseComparison();
-
-        // Extra debug: log the ragdoll root body's actual transform
-        if (mRootRagdollJointIndex >= 0)
-        {
-            JPH::BodyID rootBodyId = mRagdoll->GetBodyID(mRootRagdollJointIndex);
-            if (!rootBodyId.IsInvalid())
-            {
-                JPH::BodyInterface& bodyInterface = mPhysicsSystem->GetBodyInterface();
-                JPH::RVec3 bodyPos;
-                JPH::Quat bodyRot;
-                bodyInterface.GetPositionAndRotation(rootBodyId, bodyPos, bodyRot);
-                Log(Debug::Debug) << "Ragdoll root body actual transform: pos=("
-                                 << bodyPos.GetX() << "," << bodyPos.GetY() << "," << bodyPos.GetZ()
-                                 << ") rot=(" << bodyRot.GetX() << "," << bodyRot.GetY() << ","
-                                 << bodyRot.GetZ() << "," << bodyRot.GetW() << ")";
-            }
-        }
-
-        // Debug: verify that mapped joints have matching positions in neutral poses
-        for (const auto& mapping : mMapper.GetMappings())
-        {
-            JPH::Vec3 ragdollPos = mRagdollNeutralPose[mapping.mJointIdx1].GetTranslation();
-            JPH::Vec3 animPos = mAnimationNeutralPose[mapping.mJointIdx2].GetTranslation();
-            float dist = (ragdollPos - animPos).Length();
-
-            Log(Debug::Verbose) << "  Mapping: " << mRagdollSkeleton->GetJoint(mapping.mJointIdx1).mName
-                                << " -> " << mAnimationSkeleton->GetJoint(mapping.mJointIdx2).mName
-                                << " pos_dist=" << dist;
-
-            if (dist > 5.0f)
-            {
-                Log(Debug::Warning) << "    Large position mismatch! ragdoll=("
-                                    << ragdollPos.GetX() << "," << ragdollPos.GetY() << "," << ragdollPos.GetZ() << ")"
-                                    << " anim=(" << animPos.GetX() << "," << animPos.GetY() << "," << animPos.GetZ() << ")";
-            }
-        }
 
         mIsValid = true;
         return true;
@@ -252,7 +195,6 @@ namespace MWPhysics
             if (it != mOsgBonesByName.end())
             {
                 mOsgBones[it->second].joltMappedIndex = j;
-                Log(Debug::Verbose) << "  Mapped: " << jointName << " (OSG " << it->second << " <-> Jolt " << j << ")";
             }
         }
 
@@ -267,9 +209,6 @@ namespace MWPhysics
                 {
                     mRootOsgBoneIndex = i;
                     mRootRagdollJointIndex = joltIdx;
-                    Log(Debug::Debug) << "RagdollSkeletonMapper: Root bone is '"
-                                     << mOsgBones[i].name << "' (OSG " << i << ", Jolt " << joltIdx << ")";
-
                     // Store Bip01's bind pose for later use (to avoid feedback loops)
                     OsgBoneInfo& rootBone = mOsgBones[i];
                     if (rootBone.node->getNumParents() > 0)
@@ -288,11 +227,6 @@ namespace MWPhysics
                             {
                                 mBip01OsgIndex = static_cast<int>(bip01It->second);
                             }
-
-                            Log(Debug::Debug) << "RagdollSkeletonMapper: Stored Bip01 bind pose, pelvis offset = ("
-                                             << mPelvisBindPoseLocalPos.x() << ", "
-                                             << mPelvisBindPoseLocalPos.y() << ", "
-                                             << mPelvisBindPoseLocalPos.z() << "), Bip01 OSG index = " << mBip01OsgIndex;
                         }
                     }
                     break;
@@ -323,19 +257,17 @@ namespace MWPhysics
         {
             int depth = 0;
             int parentIdx = mOsgBones[i].osgParentIndex;
-            while (parentIdx >= 0 && depth < 100)  // depth limit to prevent infinite loops
+            while (parentIdx >= 0 && depth < 100) // depth limit to prevent infinite loops
             {
                 depth++;
                 parentIdx = mOsgBones[parentIdx].osgParentIndex;
             }
-            sortedBones.push_back({i, depth});
+            sortedBones.push_back({ i, depth });
         }
 
         // Sort by depth (parents before children)
         std::sort(sortedBones.begin(), sortedBones.end(),
-            [](const BoneWithDepth& a, const BoneWithDepth& b) {
-                return a.depth < b.depth;
-            });
+            [](const BoneWithDepth& a, const BoneWithDepth& b) { return a.depth < b.depth; });
 
         // Map from OSG bone index to Jolt animation skeleton index
         mOsgToAnimIndex.resize(mOsgBones.size(), -1);
@@ -368,9 +300,6 @@ namespace MWPhysics
             mAnimToOsgIndex[joltIndex] = osgIdx;
         }
 
-        Log(Debug::Debug) << "RagdollSkeletonMapper: Built animation skeleton with "
-                         << mAnimationSkeleton->GetJointCount() << " joints";
-
         // Verify ordering
         if (!mAnimationSkeleton->AreJointsCorrectlyOrdered())
         {
@@ -380,8 +309,8 @@ namespace MWPhysics
 
     void RagdollSkeletonMapper::computeNeutralPoses()
     {
-        // CRITICAL: The SkeletonMapper requires that mapped joints have IDENTICAL neutral poses.
-        // We build BOTH neutral poses from OSG world transforms to ensure consistency.
+        // The SkeletonMapper requires that mapped joints have identical neutral poses, so both poses are built from the
+        // OSG world transforms.
         // Using GetPose() for ragdoll could differ if bodies have been moved by physics.
 
         // Find the ragdoll root bone's OSG world position - this is our reference point
@@ -391,10 +320,6 @@ namespace MWPhysics
             osg::Matrix rootWorldMat = getWorldMatrix(mOsgBones[mRootOsgBoneIndex].node);
             rootWorldPos = rootWorldMat.getTrans();
         }
-        mInitialRootOffset = rootWorldPos;
-
-        Log(Debug::Debug) << "computeNeutralPoses: using OSG root position = ("
-                         << rootWorldPos.x() << ", " << rootWorldPos.y() << ", " << rootWorldPos.z() << ")";
 
         // Build animation skeleton neutral pose from OSG
         mAnimationNeutralPose.resize(mAnimationSkeleton->GetJointCount());
@@ -415,9 +340,7 @@ namespace MWPhysics
 
                 // Build model-space matrix
                 JPH::Mat44 modelMat = JPH::Mat44::sRotationTranslation(
-                    Misc::Convert::toJolt(worldRot),
-                    Misc::Convert::toJolt<JPH::Vec3>(modelPos)
-                );
+                    Misc::Convert::toJolt(worldRot), Misc::Convert::toJolt<JPH::Vec3>(modelPos));
 
                 mAnimationNeutralPose[animIdx] = modelMat;
 
@@ -427,7 +350,7 @@ namespace MWPhysics
             }
         }
 
-        // Build ragdoll skeleton neutral pose from the SAME OSG source
+        // Build ragdoll skeleton neutral pose from the same OSG source
         // This ensures mapped joints have identical neutral poses
         mRagdollNeutralPose.resize(mRagdollSkeleton->GetJointCount());
 
@@ -446,14 +369,7 @@ namespace MWPhysics
                 osg::Vec3f modelPos = worldPos - rootWorldPos;
 
                 mRagdollNeutralPose[ragIdx] = JPH::Mat44::sRotationTranslation(
-                    Misc::Convert::toJolt(worldRot),
-                    Misc::Convert::toJolt<JPH::Vec3>(modelPos)
-                );
-
-                // Debug: log ragdoll joints
-                Log(Debug::Verbose) << "  Ragdoll joint " << ragIdx << " (" << jointName << ")"
-                                    << ": modelPos=(" << modelPos.x() << "," << modelPos.y() << "," << modelPos.z() << ")"
-                                    << " worldRot=(" << worldRot.x() << "," << worldRot.y() << "," << worldRot.z() << "," << worldRot.w() << ")";
+                    Misc::Convert::toJolt(worldRot), Misc::Convert::toJolt<JPH::Vec3>(modelPos));
             }
             else
             {
@@ -461,55 +377,6 @@ namespace MWPhysics
                 Log(Debug::Warning) << "computeNeutralPoses: ragdoll joint " << jointName << " not found in OSG!";
                 mRagdollNeutralPose[ragIdx] = JPH::Mat44::sIdentity();
             }
-        }
-
-        Log(Debug::Debug) << "RagdollSkeletonMapper: Computed neutral poses from OSG (root offset: "
-                         << mInitialRootOffset.x() << ", " << mInitialRootOffset.y() << ", "
-                         << mInitialRootOffset.z() << ")";
-    }
-
-    void RagdollSkeletonMapper::logNeutralPoseComparison()
-    {
-        // DEBUG: Compare neutral poses for mapped joints
-
-        // First log ragdoll skeleton structure
-        for (int i = 0; i < mRagdollSkeleton->GetJointCount(); ++i)
-        {
-            const auto& joint = mRagdollSkeleton->GetJoint(i);
-            Log(Debug::Debug) << "  [" << i << "] " << joint.mName << " parent=" << joint.mParentJointIndex;
-        }
-
-        // Then log animation skeleton structure
-        for (int i = 0; i < mAnimationSkeleton->GetJointCount(); ++i)
-        {
-            const auto& joint = mAnimationSkeleton->GetJoint(i);
-            Log(Debug::Debug) << "  [" << i << "] " << joint.mName << " parent=" << joint.mParentJointIndex;
-        }
-
-        // Compare poses for mapped joints
-        Log(Debug::Debug) << "Mapped joints comparison:";
-        for (const auto& mapping : mMapper.GetMappings())
-        {
-            int ragIdx = mapping.mJointIdx1;
-            int animIdx = mapping.mJointIdx2;
-
-            JPH::Vec3 ragPos = mRagdollNeutralPose[ragIdx].GetTranslation();
-            JPH::Quat ragRot = mRagdollNeutralPose[ragIdx].GetRotation().GetQuaternion();
-
-            JPH::Vec3 animPos = mAnimationNeutralPose[animIdx].GetTranslation();
-            JPH::Quat animRot = mAnimationNeutralPose[animIdx].GetRotation().GetQuaternion();
-
-            // Calculate rotation difference
-            JPH::Quat rotDiff = ragRot.Conjugated() * animRot;
-            float angleDiff = 2.0f * std::acos(std::min(1.0f, std::abs(rotDiff.GetW()))) * 180.0f / 3.14159f;
-
-            Log(Debug::Debug) << "  " << mRagdollSkeleton->GetJoint(ragIdx).mName
-                             << " [rag" << ragIdx << "] -> " << mAnimationSkeleton->GetJoint(animIdx).mName << " [anim" << animIdx << "]"
-                             << "\n    Ragdoll: pos=(" << ragPos.GetX() << "," << ragPos.GetY() << "," << ragPos.GetZ()
-                             << ") rot=(" << ragRot.GetX() << "," << ragRot.GetY() << "," << ragRot.GetZ() << "," << ragRot.GetW() << ")"
-                             << "\n    Anim:    pos=(" << animPos.GetX() << "," << animPos.GetY() << "," << animPos.GetZ()
-                             << ") rot=(" << animRot.GetX() << "," << animRot.GetY() << "," << animRot.GetZ() << "," << animRot.GetW() << ")"
-                             << "\n    Rotation diff: " << angleDiff << " degrees";
         }
     }
 
@@ -525,76 +392,26 @@ namespace MWPhysics
         osg::Vec3f rootWorldPos = Misc::Convert::toOsg(rootOffset);
 
         // Step 2: Use the stored neutral local poses for unmapped joints
-        // IMPORTANT: Do NOT read current OSG transforms here - that causes a feedback loop
-        // where each frame's output becomes the next frame's input, causing exponential explosion.
-        // Instead, use the bind pose local transforms that were captured during initialization.
+        // Do not read the current OSG transforms here: they are the output of the previous frame, so the errors would
+        // add up. Use the bind pose local transforms that were captured during initialization.
         for (size_t i = 0; i < mAnimationLocalPose.size(); ++i)
         {
             mAnimationLocalBuffer[i] = mAnimationLocalPose[i];
         }
 
         // Step 3: Use SkeletonMapper to map ragdoll -> animation
-        mMapper.Map(
-            mRagdollPoseBuffer.data(),
-            mAnimationLocalBuffer.data(),
-            mAnimationPoseBuffer.data()
-        );
-
-        // Debug: Check for NaN/invalid values in output
-        static int debugFrameCount = 0;
-        if (debugFrameCount++ < 5)  // Only log first 5 frames
-        {
-            for (int i = 0; i < mAnimationSkeleton->GetJointCount(); ++i)
-            {
-                JPH::Vec3 trans = mAnimationPoseBuffer[i].GetTranslation();
-                if (std::isnan(trans.GetX()) || std::isnan(trans.GetY()) || std::isnan(trans.GetZ()) ||
-                    std::abs(trans.GetX()) > 1000000 || std::abs(trans.GetY()) > 1000000 || std::abs(trans.GetZ()) > 1000000)
-                {
-                    Log(Debug::Error) << "Invalid pose for joint " << i << " ("
-                                      << mAnimationSkeleton->GetJoint(i).mName << "): "
-                                      << trans.GetX() << ", " << trans.GetY() << ", " << trans.GetZ();
-                }
-            }
-            // Also log ragdoll input pose and root offset
-            Log(Debug::Debug) << "Ragdoll rootOffset (world pos): "
-                             << rootOffset.GetX() << ", "
-                             << rootOffset.GetY() << ", "
-                             << rootOffset.GetZ()
-                             << " | joint[0] model-space trans: "
-                             << mRagdollPoseBuffer[0].GetTranslation().GetX() << ", "
-                             << mRagdollPoseBuffer[0].GetTranslation().GetY() << ", "
-                             << mRagdollPoseBuffer[0].GetTranslation().GetZ()
-                             << " | joint[1] model-space trans: "
-                             << (mRagdollPoseBuffer.size() > 1 ? mRagdollPoseBuffer[1].GetTranslation().GetX() : 0) << ", "
-                             << (mRagdollPoseBuffer.size() > 1 ? mRagdollPoseBuffer[1].GetTranslation().GetY() : 0) << ", "
-                             << (mRagdollPoseBuffer.size() > 1 ? mRagdollPoseBuffer[1].GetTranslation().GetZ() : 0);
-
-            // Log output from mapper for pelvis (root bone in animation skeleton)
-            if (mRootOsgBoneIndex < mOsgBones.size())
-            {
-                int rootAnimIdx = mOsgToAnimIndex[mRootOsgBoneIndex];
-                if (rootAnimIdx >= 0 && rootAnimIdx < static_cast<int>(mAnimationPoseBuffer.size()))
-                {
-                    JPH::Vec3 animTrans = mAnimationPoseBuffer[rootAnimIdx].GetTranslation();
-                    JPH::Quat animRot = mAnimationPoseBuffer[rootAnimIdx].GetRotation().GetQuaternion();
-                    Log(Debug::Debug) << "Mapper output for pelvis (animIdx=" << rootAnimIdx << "): trans=("
-                                     << animTrans.GetX() << ", " << animTrans.GetY() << ", " << animTrans.GetZ()
-                                     << ") rot=(" << animRot.GetX() << ", " << animRot.GetY() << ", "
-                                     << animRot.GetZ() << ", " << animRot.GetW() << ")";
-                }
-            }
-        }
+        mMapper.Map(mRagdollPoseBuffer.data(), mAnimationLocalBuffer.data(), mAnimationPoseBuffer.data());
 
         // Step 4: Handle the non-physics ancestor bones (e.g., Bip01)
         // These bones are not part of the physics skeleton, but we need to position them
         // so the physics root (pelvis) ends up at the correct world position.
         //
-        // IMPORTANT: We use STORED bind pose values to avoid feedback loops.
+        // Use the stored bind pose here too, not the current values.
         // Only translation is updated - rotation stays at original bind pose value.
         //
         // We also store the computed Bip01 world matrix for use in Step 6, because
         // OSG's cached world matrices won't be updated until the next traversal.
-        osg::Matrix computedBip01World;  // Will be used in Step 6 for pelvis parent
+        osg::Matrix computedBip01World; // Will be used in Step 6 for pelvis parent
         bool haveBip01World = false;
 
         if (mRootOsgBoneIndex < mOsgBones.size() && mRootRagdollJointIndex >= 0)
@@ -602,7 +419,7 @@ namespace MWPhysics
             OsgBoneInfo& rootBone = mOsgBones[mRootOsgBoneIndex];
 
             // Get the physics root's world position
-            osg::Vec3f physicsRootWorldPos = rootWorldPos;  // From GetPose() rootOffset
+            osg::Vec3f physicsRootWorldPos = rootWorldPos; // From GetPose() rootOffset
 
             // Find Bip01 (the OSG parent of the physics root / pelvis)
             if (rootBone.node->getNumParents() > 0)
@@ -611,7 +428,7 @@ namespace MWPhysics
                 auto* bip01 = dynamic_cast<osg::MatrixTransform*>(osgParent);
                 if (bip01)
                 {
-                    // Use STORED bind pose rotation (not current, which may have drifted)
+                    // Use the stored bind pose rotation, not the current one
                     osg::Quat bip01LocalRot = mBip01BindPoseLocal.getRotate();
 
                     // Get Bip01's parent world transform
@@ -627,7 +444,7 @@ namespace MWPhysics
                         }
                     }
 
-                    // Use STORED pelvis offset (not current, which may have been modified)
+                    // Use the stored pelvis offset, not the current one, which was set by the previous frame
                     osg::Vec3f pelvisLocalPos = mPelvisBindPoseLocalPos;
 
                     // Bip01's world rotation (using stored bind pose local rotation)
@@ -654,33 +471,22 @@ namespace MWPhysics
                     auto* nifBip01 = dynamic_cast<NifOsg::MatrixTransform*>(bip01);
                     if (nifBip01)
                     {
-                        nifBip01->setRotation(bip01LocalRot);  // Stored bind pose rotation
-                        nifBip01->setTranslation(bip01LocalPos);  // New position
+                        nifBip01->setRotation(bip01LocalRot); // Stored bind pose rotation
+                        nifBip01->setTranslation(bip01LocalPos); // New position
                     }
                     else
                     {
                         osg::Matrix bip01LocalMatrix;
-                        bip01LocalMatrix.makeRotate(bip01LocalRot);  // Stored bind pose rotation
-                        bip01LocalMatrix.setTrans(bip01LocalPos);    // New position
+                        bip01LocalMatrix.makeRotate(bip01LocalRot); // Stored bind pose rotation
+                        bip01LocalMatrix.setTrans(bip01LocalPos); // New position
                         bip01->setMatrix(bip01LocalMatrix);
                     }
 
                     // Store the computed Bip01 world matrix for use in Step 6
-                    // This is the world matrix that Bip01 will have AFTER OSG processes our update
+                    // This is the world matrix that Bip01 will have after OSG processes our update
                     computedBip01World.makeRotate(bip01WorldRot);
                     computedBip01World.setTrans(bip01WorldPos);
                     haveBip01World = true;
-
-                    // Debug: log what we applied
-                    static int bip01DebugCount = 0;
-                    if (bip01DebugCount++ < 10)
-                    {
-                        Log(Debug::Debug) << "Applied to Bip01: localPos=("
-                                         << bip01LocalPos.x() << ", " << bip01LocalPos.y() << ", " << bip01LocalPos.z()
-                                         << ") computedWorldPos=(" << bip01WorldPos.x() << ", " << bip01WorldPos.y() << ", " << bip01WorldPos.z()
-                                         << ") physicsRootWorldPos=(" << physicsRootWorldPos.x() << ", " << physicsRootWorldPos.y() << ", " << physicsRootWorldPos.z()
-                                         << ") pelvisBindOffset=(" << pelvisLocalPos.x() << ", " << pelvisLocalPos.y() << ", " << pelvisLocalPos.z() << ")";
-                    }
                 }
             }
         }
@@ -704,25 +510,14 @@ namespace MWPhysics
             worldMatrices[animIdx] = worldMat;
         }
 
-        // CRITICAL FIX: Override Bip01's world matrix with the one we computed in Step 4.
-        // The SkeletonMapper doesn't handle Bip01 (it's not a physics bone), so
-        // mAnimationPoseBuffer[bip01AnimIdx] contains stale/wrong data. We need to use
-        // the correct Bip01 world transform that we computed based on physics root position.
+        // Replace Bip01's world matrix with the one computed in Step 4. Bip01 is the parent of the ragdoll's root and
+        // not part of the ragdoll, so the mapper cannot know where it is.
         if (haveBip01World && mBip01OsgIndex >= 0)
         {
             int bip01AnimIdx = mOsgToAnimIndex[mBip01OsgIndex];
             if (bip01AnimIdx >= 0 && bip01AnimIdx < static_cast<int>(worldMatrices.size()))
             {
                 worldMatrices[bip01AnimIdx] = computedBip01World;
-
-                static int bip01OverrideLogCount = 0;
-                if (bip01OverrideLogCount++ < 5)
-                {
-                    Log(Debug::Debug) << "Step 5: Overrode Bip01 worldMatrix[" << bip01AnimIdx << "] with computedBip01World: ("
-                                     << computedBip01World.getTrans().x() << ", "
-                                     << computedBip01World.getTrans().y() << ", "
-                                     << computedBip01World.getTrans().z() << ")";
-                }
             }
         }
 
@@ -741,19 +536,12 @@ namespace MWPhysics
             // Applying world coordinates as local transforms would break rendering
             if (info.osgParentIndex < 0)
             {
-                static int skippedBoneLogCount = 0;
-                if (skippedBoneLogCount++ < 20)
-                {
-                    Log(Debug::Debug) << "SKIPPED bone with no OSG parent: " << info.name
-                                     << " (animIdx=" << animIdx << ", joltMapped=" << info.joltMappedIndex << ")";
-                }
                 continue;
             }
 
             const osg::Matrix& worldMat = worldMatrices[animIdx];
 
             // Compute local transform relative to parent
-            // Note: We already skipped bones with osgParentIndex < 0 above
             osg::Matrix localMat;
             int parentAnimIdx = mOsgToAnimIndex[info.osgParentIndex];
             if (parentAnimIdx >= 0 && parentAnimIdx < static_cast<int>(worldMatrices.size()))
@@ -765,10 +553,8 @@ namespace MWPhysics
             }
             else
             {
-                // Parent is not in animation skeleton (e.g., Bip01 is parent of Pelvis)
-                // ISSUE: getWorldMatrix() queries OSG's cached matrix, but we may have just
-                // updated Bip01's local matrix in Step 4. OSG won't propagate this to world
-                // matrix until the next traversal. We need to use the computed world matrix.
+                // Parent is not in the animation skeleton. This should not happen, because buildAnimationSkeleton adds
+                // every bone.
                 osg::Matrix parentWorld;
 
                 // Check if the parent is Bip01 (which we updated in Step 4)
@@ -779,55 +565,29 @@ namespace MWPhysics
                 }
                 else
                 {
-                    // Fallback to OSG's cached world matrix
+                    // Fallback to the world matrix of the OSG node
                     parentWorld = getWorldMatrix(mOsgBones[info.osgParentIndex].node);
-                }
-
-                // Debug: Log pelvis specifically
-                static int pelvisDebugCount = 0;
-                std::string lowerName = Misc::StringUtils::lowerCase(info.name);
-                bool isPelvis = (lowerName.find("pelvis") != std::string::npos);
-
-                if (isPelvis && pelvisDebugCount < 10)
-                {
-                    Log(Debug::Debug) << "PELVIS: targetWorld=("
-                                     << worldMat.getTrans().x() << ", " << worldMat.getTrans().y() << ", " << worldMat.getTrans().z()
-                                     << ") parentWorld=(" << parentWorld.getTrans().x() << ", " << parentWorld.getTrans().y() << ", " << parentWorld.getTrans().z()
-                                     << ") parent=" << mOsgBones[info.osgParentIndex].name
-                                     << " usedComputedBip01=" << (haveBip01World && mBip01OsgIndex >= 0 && info.osgParentIndex == mBip01OsgIndex);
                 }
 
                 osg::Matrix parentInv;
                 parentInv.invert(parentWorld);
                 localMat = worldMat * parentInv;
-
-                if (isPelvis && pelvisDebugCount++ < 10)
-                {
-                    Log(Debug::Debug) << "PELVIS: computedLocal=("
-                                     << localMat.getTrans().x() << ", " << localMat.getTrans().y() << ", " << localMat.getTrans().z() << ")";
-                }
             }
 
-            // Debug: Check for extreme values that might make mesh disappear
-            static int boneDebugCount = 0;
-            osg::Vec3f localPos = localMat.getTrans();
-            if (boneDebugCount < 3 && animIdx < 5)  // Log first few bones for first few frames
-            {
-                Log(Debug::Debug) << "Bone " << info.name << " localPos=("
-                                 << localPos.x() << ", " << localPos.y() << ", " << localPos.z()
-                                 << ") worldPos=(" << worldMat.getTrans().x() << ", "
-                                 << worldMat.getTrans().y() << ", " << worldMat.getTrans().z() << ")";
-            }
-            if (animIdx == static_cast<int>(mAnimationSkeleton->GetJointCount()) - 1)
-                boneDebugCount++;
+            const osg::Vec3f localPos = localMat.getTrans();
 
             // Check for NaN or extreme values
-            if (std::isnan(localPos.x()) || std::isnan(localPos.y()) || std::isnan(localPos.z()) ||
-                std::abs(localPos.x()) > 100000 || std::abs(localPos.y()) > 100000 || std::abs(localPos.z()) > 100000)
+            if (std::isnan(localPos.x()) || std::isnan(localPos.y()) || std::isnan(localPos.z())
+                || std::abs(localPos.x()) > 100000 || std::abs(localPos.y()) > 100000
+                || std::abs(localPos.z()) > 100000)
             {
-                Log(Debug::Error) << "EXTREME local transform for " << info.name << ": ("
-                                  << localPos.x() << ", " << localPos.y() << ", " << localPos.z() << ")";
-                continue;  // Skip applying this transform
+                if (!mReportedInvalidPose)
+                {
+                    mReportedInvalidPose = true;
+                    Log(Debug::Error) << "RagdollSkeletonMapper: Invalid position for bone " << info.name << ": "
+                                      << localPos.x() << ", " << localPos.y() << ", " << localPos.z();
+                }
+                continue; // Skip applying this transform
             }
 
             // Apply to OSG node
@@ -896,10 +656,7 @@ namespace MWPhysics
         }
 
         // Step 2: Map animation -> ragdoll using reverse mapping
-        mMapper.MapReverse(
-            mAnimationPoseBuffer.data(),
-            mRagdollPoseBuffer.data()
-        );
+        mMapper.MapReverse(mAnimationPoseBuffer.data(), mRagdollPoseBuffer.data());
 
         // Step 3: Apply to ragdoll bodies (with optional blending)
         for (int j = 0; j < mRagdollSkeleton->GetJointCount(); ++j)
@@ -918,12 +675,8 @@ namespace MWPhysics
             if (blendWeight >= 1.0f)
             {
                 // Full animation control
-                bodyInterface.SetPositionAndRotation(
-                    bodyId,
-                    Misc::Convert::toJolt<JPH::RVec3>(targetPos),
-                    Misc::Convert::toJolt(targetRot),
-                    JPH::EActivation::Activate
-                );
+                bodyInterface.SetPositionAndRotation(bodyId, Misc::Convert::toJolt<JPH::RVec3>(targetPos),
+                    Misc::Convert::toJolt(targetRot), JPH::EActivation::Activate);
             }
             else
             {
@@ -932,18 +685,14 @@ namespace MWPhysics
                 JPH::Quat currentRot;
                 bodyInterface.GetPositionAndRotation(bodyId, currentPos, currentRot);
 
-                osg::Vec3f blendedPos = Misc::Convert::toOsg(currentPos) * (1.0f - blendWeight)
-                                       + targetPos * blendWeight;
+                osg::Vec3f blendedPos
+                    = Misc::Convert::toOsg(currentPos) * (1.0f - blendWeight) + targetPos * blendWeight;
 
                 osg::Quat blendedRot;
                 blendedRot.slerp(blendWeight, Misc::Convert::toOsg(currentRot), targetRot);
 
-                bodyInterface.SetPositionAndRotation(
-                    bodyId,
-                    Misc::Convert::toJolt<JPH::RVec3>(blendedPos),
-                    Misc::Convert::toJolt(blendedRot),
-                    JPH::EActivation::Activate
-                );
+                bodyInterface.SetPositionAndRotation(bodyId, Misc::Convert::toJolt<JPH::RVec3>(blendedPos),
+                    Misc::Convert::toJolt(blendedRot), JPH::EActivation::Activate);
             }
         }
     }
@@ -970,4 +719,4 @@ namespace MWPhysics
         return Misc::Convert::toOsg(rootRot);
     }
 
-}  // namespace MWPhysics
+} // namespace MWPhysics

@@ -57,8 +57,8 @@ namespace MWPhysics
             }
 
             mLoaded = true;
-            Log(Debug::Info) << "Loaded collision shape config with " << mPatterns.size()
-                             << " patterns and " << mExactMappings.size() << " exact mappings";
+            Log(Debug::Info) << "Loaded collision shape config with " << mPatterns.size() << " patterns and "
+                             << mExactMappings.size() << " exact mappings";
             return true;
         }
         catch (const YAML::Exception& e)
@@ -88,7 +88,6 @@ namespace MWPhysics
 
     bool CollisionShapeConfig::matchesPattern(const std::string& id, const std::string& pattern)
     {
-        // Simple wildcard matching with * (matches any sequence of characters)
         size_t idPos = 0;
         size_t patPos = 0;
         size_t starPos = std::string::npos;

@@ -12,8 +12,8 @@
 
 #include <components/vfs/pathutil.hpp>
 
-#include "physicsshape.hpp"
 #include "multiobjectcache.hpp"
+#include "physicsshape.hpp"
 #include "resourcemanager.hpp"
 
 namespace Resource

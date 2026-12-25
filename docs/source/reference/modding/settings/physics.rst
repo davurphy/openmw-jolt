@@ -1,25 +1,79 @@
 Physics Settings
 ################
 
-async num threads
------------------
+.. omw-setting::
+   :title: async num threads
+   :type: int
+   :range: ≥ 0
+   :default: 1
+   :location: :bdg-success:`Launcher > Settings > Gameplay`
 
-:Type:		integer
-:Range:		>= 0
-:Default:	1
+   Number of threads spawned for physics updates (processing actor movement) in the background.
+   A value of 0 means physics update runs in the main thread.
+   No more threads are used than the processor can run at the same time.
 
-Determines how many threads will be spawned to compute physics update in the background (that is, process actors movement). A value of 0 means that the update will be performed in the main thread.
+.. omw-setting::
+   :title: lineofsight keep inactive cache
+   :type: int
+   :range: ≥ -1
+   :default: 0
 
-lineofsight keep inactive cache
--------------------------------
+   Duration (in frames) to keep line-of-sight request results cached.
+   Line of sight determines if two actors can see each other, used by AI and scripts.
+   0 means cache only for current frame (multiple requests in same frame hit cache).
+   Values > 0 keep cache warm for given frame count even without repeated requests.
+   If async num threads is 0, this setting is forced to 0.
+   A request that is not in the cache is always fulfilled immediately.
 
-:Type:		integer
-:Range:		>= -1
-:Default:	0
+.. omw-setting::
+   :title: enable dynamic objects
+   :type: boolean
+   :range: true, false
+   :default: true
+   :location: :bdg-info:`In Game > Options > Physics`
 
-The line of sight determines if 2 actors can see each other (without taking into account game mechanics such as invisibility or sneaking). It is used by some scripts (the getLOS function), by the AI (to determine if an actor should start combat or chase an opponent) and for functionalities such as greetings or turning NPC head toward an object.
-This parameters determine for how long a cache of request should be kept warm.
-A value of 0 means that the cache is kept only for the current frame, that is if a request is done 2 times in the same frame, the second request will be in cache.
-Any value > 0 is the number of frames for which the values are kept in cache even if the results was not requested again.
-If :ref:`async num threads` is 0, a value of 0 will be used.
-If a request is not found in the cache, it is always fulfilled immediately.
+   Miscellaneous items and ingredients fall, roll and can be pushed. Gold is not affected.
+   Hold the activate key to grab an item and tap it to pick the item up.
+   Items that lie in a cell when it is loaded stay in place until something touches them.
+   The shape used for collisions is set by the file ``collision-shapes.yaml``, see below.
+
+.. omw-setting::
+   :title: enable buoyancy
+   :type: boolean
+   :range: true, false
+   :default: true
+   :location: :bdg-info:`In Game > Options > Physics`
+
+   Dynamic objects that are light for their size float in water and heavy ones sink slowly.
+   If this is off, they fall through water as if it were air.
+   This has no effect if enable dynamic objects is false.
+
+.. omw-setting::
+   :title: enable ragdoll
+   :type: boolean
+   :range: true, false
+   :default: false
+   :location: :bdg-info:`In Game > Options > Physics`
+
+   Actors collapse when they die instead of playing a death animation, and their bodies can be grabbed.
+   This is experimental and works best for human-like bodies.
+   Actors without a bone called ``Bip01 Pelvis`` keep their death animation.
+
+Collision shapes of dynamic objects
+###################################
+
+Dynamic objects collide as a box, sphere, capsule or cylinder around the model, not as the model itself.
+The shapes are set in ``collision-shapes.yaml`` in the data files. A mod can replace this file.
+
+.. code-block:: yaml
+
+   patterns:
+     - pattern: "misc_com_bottle_*"
+       shape: cylinder
+   items:
+     ingred_pearl_01: sphere
+
+The names are record IDs, and upper and lower case are the same.
+An entry in ``items`` wins over all patterns. The patterns are tried in order, and the first one that fits is used.
+In a pattern ``*`` stands for any text and ``?`` for any one character.
+Items that are not listed get a box, and so do entries with an unknown shape name.

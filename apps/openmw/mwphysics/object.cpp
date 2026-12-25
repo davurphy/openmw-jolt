@@ -7,7 +7,7 @@
 #include <components/physicshelpers/collisionobject.hpp>
 #include <components/resource/physicsshape.hpp>
 
-// IMPORTANT: Jolt/Jolt.h must be included first before any other Jolt headers
+// Jolt/Jolt.h must be included before any other Jolt header
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
@@ -25,8 +25,6 @@ namespace MWPhysics
         , mRotation(rotation)
         , mTaskScheduler(scheduler)
     {
-        // Create a new shape instance from the settings
-        // mBasePhysicsShape = mShapeInstance->mCollisionShape.get()->Create().Get();
         mBasePhysicsShape = mShapeInstance->mCollisionShape.GetPtr();
         mUsesScaledShape = !isScaleIdentity();
 

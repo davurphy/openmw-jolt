@@ -16,14 +16,8 @@ namespace MWPhysics
 {
     JPH::CollisionGroup::GroupID RagdollWrapper::sNextCollisionGroup = 1;
 
-    RagdollWrapper::RagdollWrapper(
-        const MWWorld::Ptr& ptr,
-        SceneUtil::Skeleton* skeleton,
-        const osg::Vec3f& position,
-        const osg::Quat& rotation,
-        float scale,
-        JPH::PhysicsSystem* joltSystem,
-        PhysicsTaskScheduler* scheduler)
+    RagdollWrapper::RagdollWrapper(const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton, const osg::Vec3f& position,
+        const osg::Quat& rotation, float scale, JPH::PhysicsSystem* joltSystem, PhysicsTaskScheduler* scheduler)
         : mPtr(ptr)
         , mSkeleton(skeleton)
         , mJoltSystem(joltSystem)
@@ -44,7 +38,7 @@ namespace MWPhysics
         if (!mSettings)
         {
             Log(Debug::Verbose) << "RagdollWrapper: Failed to build ragdoll settings for "
-                              << ptr.getCellRef().getRefId();
+                                << ptr.getCellRef().getRefId();
             return;
         }
 
@@ -64,7 +58,7 @@ namespace MWPhysics
         // Add ragdoll to physics system first (bodies must exist before SetPose with BodyInterface)
         mRagdoll->AddToPhysicsSystem(JPH::EActivation::Activate);
 
-        // CRITICAL: Set the initial pose AFTER adding to physics system.
+        // Set the initial pose after adding to the physics system.
         // The low-level SetPose(RVec3, Mat44*) uses BodyInterface::SetPositionAndRotation
         // which requires bodies to be in the physics system.
         // Build pose from the RagdollSettings::Part positions/rotations.
@@ -77,7 +71,7 @@ namespace MWPhysics
             JPH::Vec3 relativePos = JPH::Vec3(part.mPosition - rootOffset);
             initialPose[i] = JPH::Mat44::sRotationTranslation(part.mRotation, relativePos);
         }
-        mRagdoll->SetPose(rootOffset, initialPose.data(), true);  // Lock bodies for thread safety
+        mRagdoll->SetPose(rootOffset, initialPose.data(), true); // Lock bodies for thread safety
 
         // Get skeleton root transform for the mapper
         osg::Matrix skeletonRootTransform;
@@ -92,19 +86,25 @@ namespace MWPhysics
             // Continue anyway - ragdoll physics will work, just no visual sync
         }
 
-        Log(Debug::Debug) << "RagdollWrapper: Created ragdoll with "
-                         << mRagdoll->GetBodyCount() << " bodies, "
-                         << mRagdoll->GetConstraintCount() << " constraints"
-                         << " for " << ptr.getCellRef().getRefId();
+        Log(Debug::Debug) << "Created ragdoll with " << mRagdoll->GetBodyCount() << " of "
+                          << RagdollSettingsBuilder::getPhysicsBoneNames().size() << " body parts for "
+                          << ptr.getCellRef().getRefId();
     }
 
     RagdollWrapper::~RagdollWrapper()
     {
         if (mRagdoll)
         {
+            JPH::AABox bounds = mRagdoll->GetWorldSpaceBounds();
             mRagdoll->RemoveFromPhysicsSystem();
             delete mRagdoll;
             mRagdoll = nullptr;
+
+            // Jolt does not wake up what was lying on a removed body, so it would stay hanging in the air
+            bounds.ExpandBy(JPH::Vec3::sReplicate(5.f));
+            mJoltSystem->GetBodyInterface().ActivateBodiesInAABox(bounds,
+                JPH::SpecifiedBroadPhaseLayerFilter(BroadPhaseLayers::MOVING),
+                JPH::SpecifiedObjectLayerFilter(Layers::DYNAMIC_WORLD));
         }
     }
 
@@ -134,10 +134,7 @@ namespace MWPhysics
             JPH::BodyID bodyId = mRagdoll->GetBodyID(closestIndex);
             JPH::BodyInterface& bodyInterface = mJoltSystem->GetBodyInterface();
             bodyInterface.AddImpulse(
-                bodyId,
-                Misc::Convert::toJolt<JPH::Vec3>(impulse),
-                Misc::Convert::toJolt<JPH::RVec3>(worldPoint)
-            );
+                bodyId, Misc::Convert::toJolt<JPH::Vec3>(impulse), Misc::Convert::toJolt<JPH::RVec3>(worldPoint));
         }
     }
 

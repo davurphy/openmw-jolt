@@ -63,7 +63,7 @@ namespace MWPhysics
             return collector;
         }
 
-        // Shouldn't happen, but just incase lock fails (body invalid or something bad happens)
+        // Shouldn't happen, but just in case the lock fails (body invalid or something bad happens)
         Log(Debug::Error) << "Unable to lock body for sweep helper";
         ActorConvexCallback collector;
         return collector;
@@ -104,8 +104,10 @@ namespace MWPhysics
     void ActorTracer::findGround(
         const Actor* actor, const osg::Vec3f& start, const osg::Vec3f& end, const JPH::PhysicsSystem* physicsSystem)
     {
+        // Do not place actors on movable items: they can be falling, even below the level
+        const int collisionMask = actor->getCollisionMask() & ~Layers::DYNAMIC_WORLD;
         const auto traceCallback = sweepHelper(actor->getPhysicsBody(), Misc::Convert::toJolt<JPH::RVec3>(start),
-            Misc::Convert::toJolt<JPH::RVec3>(end), physicsSystem, true, actor->getCollisionMask(),
+            Misc::Convert::toJolt<JPH::RVec3>(end), physicsSystem, true, collisionMask,
             JPH::EBackFaceMode::CollideWithBackFaces);
         if (traceCallback.hasHit())
         {

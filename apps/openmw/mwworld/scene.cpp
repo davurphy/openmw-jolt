@@ -59,6 +59,9 @@ namespace
 {
     using MWWorld::RotationOrder;
 
+    // Something is below an interior when z is 90 units below the lowest reference bound z
+    constexpr float sLowestPointAdjustment = -90.0f;
+
     osg::Quat makeActorOsgQuat(const ESM::Position& position)
     {
         return osg::Quat(position.rot[2], osg::Vec3(0, 0, -1));
@@ -363,8 +366,9 @@ namespace MWWorld
     {
         if (mChangeCellGridRequest.has_value())
         {
-            // Drop pending simulation results: they can refer to bodies the cell change is about to destroy.
-            mPhysics->clearQueuedMovement();
+            // Process pending simulation results now: they can refer to bodies the cell change is about to destroy.
+            // The actors must keep their speed, because the player can cross a cell border in mid-air.
+            mPhysics->syncSimulation();
 
             changeCellGrid(mChangeCellGridRequest->mPosition, mChangeCellGridRequest->mCellIndex,
                 mChangeCellGridRequest->mChangeEvent);
@@ -592,20 +596,35 @@ namespace MWWorld
         return { cellPos.mX, cellPos.mY };
     }
 
-    void Scene::playerMoved(const osg::Vec3f& pos)
+    bool Scene::isBelowLevel(const osg::Vec3f& pos) const
     {
         if (!mCurrentCell)
+            return false;
+
+        if (mCurrentCell->isExterior())
+        {
+            // Terrain collision does not match the visible terrain exactly, and some things are buried on purpose.
+            constexpr float maxDepth = 1024.0f;
+            return pos.z() < mWorld.getTerrainHeightAt(pos, mCurrentCell->getCell()->getWorldSpace()) - maxDepth;
+        }
+
+        // The lowest point is unknown when nothing in the cell has collision
+        return mLowestPoint != std::numeric_limits<float>::max() && pos.z() < mLowestPoint + sLowestPointAdjustment;
+    }
+
+    void Scene::playerMoved(const osg::Vec3f& pos)
+    {
+        // Resetting the player moves them, which leads back here
+        if (!mCurrentCell || mResettingPlayer)
             return;
 
-        // The player is reset when z is 90 units below the lowest reference bound z.
-        constexpr float lowestPointAdjustment = -90.0f;
         if (mCurrentCell->isExterior())
         {
             osg::Vec2i newCell = getNewGridCenter(pos, &mCurrentGridCenter);
             if (newCell != mCurrentGridCenter)
                 requestChangeCellGrid(pos, newCell);
         }
-        else if (pos.z() < mLowestPoint + lowestPointAdjustment)
+        else if (isBelowLevel(pos))
         {
             // Player has fallen into the void, reset to interior marker/coc (#1415)
             const std::string_view cellNameId = mCurrentCell->getCell()->getNameId();
@@ -620,8 +639,19 @@ namespace MWWorld
                 const ESM::RefId refId = world->findInteriorPosition(cellNameId, newPos);
 
                 // Only teleport if that teleport point is > the lowest point, rare edge case
-                if (!refId.empty() && newPos.pos[2] >= mLowestPoint - lowestPointAdjustment)
+                if (!refId.empty() && newPos.pos[2] >= mLowestPoint - sLowestPointAdjustment)
                 {
+                    struct ResetGuard
+                    {
+                        bool& mResetting;
+                        explicit ResetGuard(bool& resetting)
+                            : mResetting(resetting)
+                        {
+                            mResetting = true;
+                        }
+                        ~ResetGuard() { mResetting = false; }
+                    } guard(mResettingPlayer);
+
                     MWWorld::ActionTeleport(refId, newPos, false).execute(playerPtr);
                     Log(Debug::Warning) << "Player position has been reset due to falling into the void";
                 }

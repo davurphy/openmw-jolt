@@ -388,7 +388,7 @@ namespace MWMechanics
     {
         mPath.clear();
 
-        // Safety check: actor must be valid and in a cell
+        // The actor must be valid and in a cell
         if (actor.isEmpty() || !actor.isInCell())
         {
             mCell = nullptr;

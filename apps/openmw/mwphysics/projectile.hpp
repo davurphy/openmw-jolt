@@ -4,6 +4,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "ptrholder.hpp"
 
@@ -49,6 +50,15 @@ namespace MWPhysics
         osg::Vec3f getHitPosition() const { return mHitPosition; }
         osg::Vec3f getHitNormal() const { return mHitNormal; }
 
+        struct PassedObject
+        {
+            JPH::BodyID mBody;
+            osg::Vec3f mVelocity; // of the projectile
+        };
+
+        // Movable objects do not stop projectiles. Returns the ones this flew through since the last call.
+        std::vector<PassedObject> takePassedObjects();
+
         void onContactAdded(const JPH::Body& withBody, const JPH::ContactManifold& inManifold,
             JPH::ContactSettings& ioSettings) override;
         bool onContactValidate(const JPH::Body& withBody) override;
@@ -66,6 +76,7 @@ namespace MWPhysics
         osg::Vec3f mHitNormal;
 
         std::vector<JPH::BodyID> mValidTargets;
+        std::vector<PassedObject> mPassedObjects;
 
         mutable std::mutex mMutex;
 

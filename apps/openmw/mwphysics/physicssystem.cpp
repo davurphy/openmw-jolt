@@ -94,8 +94,8 @@ static bool AssertFailedImpl(const char* inExpression, const char* inMessage, co
     Log(Debug::Error) << "Jolt Assert: " << inFile << ":" << inLine << ": (" << inExpression << ") "
                       << (inMessage != nullptr ? inMessage : "");
 
-    // Prevent breakpoint, better to log than exit/crash in debug mode usually
-    // Jolt has a tendancy to complain about alot of things even if they work fine
+    // True makes Jolt stop at a breakpoint, which ends the program when no debugger is attached. With false it would go
+    // on. Asserts only exist in builds that enable them.
     return true;
 }
 
@@ -134,6 +134,32 @@ namespace
         JPH::PhysicsSystem::sDefaultSimCollideBodyVsBody(inBody1, inBody2, inCenterOfMassTransform1,
             inCenterOfMassTransform2, ioCollideShapeSettings, ioCollector, inShapeFilter);
     }
+
+    // Jolt's default settings are in metres. Unscaled, nothing would lie still enough to come to rest.
+    JPH::PhysicsSettings makePhysicsSettings()
+    {
+        constexpr float scale = Constants::UnitsPerMeter;
+        JPH::PhysicsSettings settings;
+        settings.mSpeculativeContactDistance *= scale;
+        settings.mPenetrationSlop *= scale;
+        settings.mManifoldTolerance *= scale;
+        settings.mMaxPenetrationDistance *= scale;
+        settings.mBodyPairCacheMaxDeltaPositionSq *= scale * scale;
+        settings.mContactPointPreserveLambdaMaxDistSq *= scale * scale;
+        settings.mInternalEdgeRemovalVertexToleranceSq *= scale * scale;
+        settings.mMinVelocityForRestitution *= scale;
+        settings.mPointVelocitySleepThreshold *= scale;
+        return settings;
+    }
+
+    // Walking into an object or hitting it does not make it faster than this
+    constexpr float sMaxPushSpeed = 500.0f;
+
+    // About 10 m/s
+    constexpr float sMaxThrowSpeed = 700.0f;
+
+    // Speed of an object after an arrow or a spell flew through it
+    constexpr float sNudgeSpeed = 100.0f;
 
     constexpr std::array<JPH::ObjectLayer, 11> sRaycastObjectLayers = { MWPhysics::Layers::WORLD,
         MWPhysics::Layers::DOOR, MWPhysics::Layers::ACTOR, MWPhysics::Layers::HEIGHTMAP, MWPhysics::Layers::PROJECTILE,
@@ -319,7 +345,7 @@ namespace MWPhysics
         }
 
         // We need a temp allocator for temporary allocations during the physics update.
-        // Pre-allocatings 25 MB to avoid having to do allocations during the physics update.
+        // Pre-allocate 25 MB to avoid having to do allocations during the physics update.
         mMemoryAllocator = std::make_unique<JPH::TempAllocatorImpl>(25 * 1024 * 1024);
 
         // Now we can create the actual physics system.
@@ -329,6 +355,7 @@ namespace MWPhysics
         mPhysicsSystem.SetSimCollideBodyVsBody(simCollideBodyVsBody);
         mPhysicsSystem.SetContactListener(&mContactListener);
         mPhysicsSystem.SetGravity(JPH::Vec3(0, 0, -Constants::GravityUnits));
+        mPhysicsSystem.SetPhysicsSettings(makePhysicsSettings());
 
         // Debug helper
         if (createDebugDrawer)
@@ -681,9 +708,8 @@ namespace MWPhysics
             shape = body.GetShape();
         }
 
-        // This sets layer filters to avoid collisions with static geometry in those cases, and allows with
-        // actors->actors etc if needed this is important to prevent Jolt comlaining that two triangle mesh shapes
-        // cannot collide
+        // These filters leave out the layers that the caller did not ask for, such as static geometry. Jolt cannot test
+        // two triangle meshes against each other and complains if it has to.
         const JPH::ObjectLayer collisionLayer = static_cast<JPH::ObjectLayer>(
             std::clamp(collisionGroup, 0, static_cast<int>(std::numeric_limits<JPH::ObjectLayer>::max())));
         JPH::DefaultBroadPhaseLayerFilter broadphaseLayerFilter
@@ -992,7 +1018,8 @@ namespace MWPhysics
                 shapeType = mCollisionShapeConfig->getShapeType(stringId->getValue());
         }
 
-        auto obj = std::make_shared<DynamicObject>(ptr, shapeInstance, rotation, mass, mTaskScheduler.get(), this, shapeType);
+        auto obj = std::make_shared<DynamicObject>(
+            ptr, shapeInstance, rotation, mass, mTaskScheduler.get(), this, shapeType);
         mDynamicObjects.emplace(ptr.mRef, obj);
 
         updateWaterZone(*obj);
@@ -1000,8 +1027,8 @@ namespace MWPhysics
 
     void PhysicsSystem::remove(const MWWorld::Ptr& ptr)
     {
-        // IMPORTANT: Must fully synchronize physics simulation before removing objects.
-        // This includes both waiting for the async job AND processing the simulation results.
+        // The physics simulation must be fully synchronized before removing objects.
+        // This includes both waiting for the async job and processing the simulation results.
         // The simulation results (in mSimulations vector) contain BodyIDs (like mStandingOn)
         // that reference bodies being removed. If we only wait for workers but don't process
         // the results, the next syncSimulation() call would try to access destroyed bodies
@@ -1348,7 +1375,8 @@ namespace MWPhysics
             std::scoped_lock lock(mTaskScheduler->getSimulationMutex());
             for (auto& [animatedObject, changed] : mAnimatedObjects)
             {
-                if (animatedObject->animateCollisionShapes(mGetNodeTransformRelativeToBase, mIsNodeIntersectionDisabled))
+                if (animatedObject->animateCollisionShapes(
+                        mGetNodeTransformRelativeToBase, mIsNodeIntersectionDisabled))
                 {
                     assert(mObjects.find(animatedObject->getPtr().mRef) != mObjects.end());
                     changed = true;
@@ -1381,13 +1409,16 @@ namespace MWPhysics
         // Synchronize/commit all transform updates for actors and objects
         updatePtrHolders();
 
-        // Push dynamic objects that actors are walking into
+        // Push dynamic objects that jumping and falling actors run into
         pushDynamicObjectsFromActors();
 
         // Run dynamic body sim, broadphase updates etc
         while (mTimeAccumJolt >= mPhysicsDt)
         {
             mTimeAccumJolt -= mPhysicsDt;
+
+            for (auto& [_, dynObj] : mDynamicObjects)
+                dynObj->applyRollingResistance(mPhysicsDt);
 
             // Apply buoyancy before each physics step, so that it is applied at the same rate as gravity
             if (Settings::physics().mEnableBuoyancy)
@@ -1402,6 +1433,7 @@ namespace MWPhysics
             }
 
             mPhysicsSystem.Update(mPhysicsDt, cCollisionSteps, mMemoryAllocator.get(), mPhysicsJobSystem.get());
+            nudgeObjectsPassedByProjectiles();
         }
 
         // Update water zone tracking for dynamic objects (once per frame, not per substep)
@@ -1424,7 +1456,7 @@ namespace MWPhysics
         auto* player = getActor(MWMechanics::getPlayer());
         const auto world = MWBase::Environment::get().getWorld();
 
-        // IMPORTANT: Move player FIRST, before collecting other actors.
+        // Move the player first, before collecting other actors.
         // Player movement can trigger cell transitions which destroy actors from unloaded cells.
         // If we collect actor Ptrs before moving the player, those Ptrs become dangling after
         // the cell transition, causing crashes when we try to move them.
@@ -1447,7 +1479,35 @@ namespace MWPhysics
             world->moveObject(ptr, pos, false, false);
     }
 
-    void PhysicsSystem::moveDynamicObjects()
+    namespace
+    {
+        DynamicObject::Place getPlaceToReturnTo(
+            const DynamicObject& object, const std::function<bool(const osg::Vec3f&)>& isBelowLevel)
+        {
+            if (const auto& restPlace = object.getRestPlace(); restPlace && !isBelowLevel(restPlace->mPosition))
+                return *restPlace;
+
+            // It has not lain still since its cell was loaded. Use the place it was first put, unless that is in
+            // another cell.
+            const MWWorld::Ptr ptr = object.getPtr();
+            const MWWorld::CellStore* const cell = ptr.getCell();
+            const MWWorld::CellStore* const originCell = cell->getOriginCell(ptr);
+            if (originCell == cell || (originCell->isExterior() && cell->isExterior()))
+            {
+                const ESM::Position& original = ptr.getCellRef().getPosition();
+                if (!isBelowLevel(original.asVec3()))
+                    return { original.asVec3(), Misc::Convert::makeOsgQuat(original) };
+            }
+
+            if (!isBelowLevel(object.getStartPlace().mPosition))
+                return object.getStartPlace();
+
+            // There is no good place, so only stop it from falling further
+            return { object.getSimulationPosition(), object.getSimulationRotation() };
+        }
+    }
+
+    void PhysicsSystem::moveDynamicObjects(float dt, const std::function<bool(const osg::Vec3f&)>& isBelowLevel)
     {
         const auto world = MWBase::Environment::get().getWorld();
 
@@ -1455,8 +1515,19 @@ namespace MWPhysics
         std::vector<std::tuple<MWWorld::Ptr, osg::Vec3f, osg::Quat>> moved;
         for (const auto& [_, dynObj] : mDynamicObjects)
         {
-            if (dynObj->isActive())
-                moved.emplace_back(dynObj->getPtr(), dynObj->getSimulationPosition(), dynObj->getSimulationRotation());
+            const bool held = dynObj.get() == mGrabbedObject;
+            dynObj->updateRestPlace(dt, held);
+            if (!dynObj->isActive())
+                continue;
+            if (!held && isBelowLevel(dynObj->getSimulationPosition()))
+            {
+                dynObj->putToRest(getPlaceToReturnTo(*dynObj, isBelowLevel));
+                const osg::Vec3f position = dynObj->getSimulationPosition();
+                Log(Debug::Warning) << "Object " << dynObj->getPtr().getCellRef().getRefId()
+                                    << " fell out of the world and was put back at " << position.x() << ", "
+                                    << position.y() << ", " << position.z();
+            }
+            moved.emplace_back(dynObj->getPtr(), dynObj->getSimulationPosition(), dynObj->getSimulationRotation());
         }
 
         // The bodies are already where they should be, so do not let the world move them again.
@@ -1582,7 +1653,7 @@ namespace MWPhysics
     bool PhysicsSystem::isAreaOccupiedByOtherActor(const osg::Vec3f& position, const float radius,
         std::span<const MWWorld::ConstPtr> ignore, std::vector<MWWorld::Ptr>* occupyingActors) const
     {
-        // Build list of ignored body IDs from theire actor ptrs
+        // Build list of ignored body IDs from their actor ptrs
         std::vector<JPH::BodyID> ignoredObjects;
         ignoredObjects.reserve(ignore.size());
         for (const auto& v : ignore)
@@ -1591,7 +1662,7 @@ namespace MWPhysics
         std::sort(ignoredObjects.begin(), ignoredObjects.end());
         ignoredObjects.erase(std::unique(ignoredObjects.begin(), ignoredObjects.end()), ignoredObjects.end());
 
-        // Define a tiny private class here as its not used anywhere else
+        // Define a tiny private class here as it's not used anywhere else
         class AreaActorCollector : public JPH::CollideShapeBodyCollector
         {
         public:
@@ -1713,7 +1784,8 @@ namespace MWPhysics
     {
     }
 
-    bool PhysicsSystem::grabObject(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance)
+    bool PhysicsSystem::grabObject(
+        const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance, const ObstacleCheck& isObstructed)
     {
         // Release any currently held object
         if (mGrabbedObject)
@@ -1731,8 +1803,7 @@ namespace MWPhysics
         JPH::SpecifiedObjectLayerFilter objectLayerFilter(Layers::DYNAMIC_WORLD);
 
         JPH::RayCastResult hit;
-        bool didHit = mPhysicsSystem.GetNarrowPhaseQuery().CastRay(
-            ray, hit, broadphaseLayerFilter, objectLayerFilter);
+        bool didHit = mPhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, broadphaseLayerFilter, objectLayerFilter);
 
         if (!didHit)
             return false;
@@ -1767,17 +1838,24 @@ namespace MWPhysics
         }
         // Lock is now released
 
-        // Calculate grab distance (distance from ray start to hit point)
-        osg::Vec3f hitPoint = rayStart + rayDir * (hit.mFraction * maxDistance);
-        mGrabDistance = (hitPoint - rayStart).length();
+        const osg::Vec3f hitPoint = rayStart + rayDir * (hit.mFraction * maxDistance);
+        if (isObstructed(rayStart, hitPoint, dynObj->getPtr()))
+            return false;
+        return grabObject(dynObj->getPtr(), rayStart, hitPoint);
+    }
 
-        // Clamp grab distance to reasonable range
-        mGrabDistance = std::clamp(mGrabDistance, 50.0f, maxDistance);
+    bool PhysicsSystem::grabObject(const MWWorld::Ptr& object, const osg::Vec3f& rayStart, const osg::Vec3f& hitPoint)
+    {
+        DynamicObject* const dynObj = getDynamicObject(object);
+        if (dynObj == nullptr)
+            return false;
+        if (mGrabbedObject)
+            releaseGrabbedObject();
 
+        // Not too close to the eyes
+        mGrabDistance = std::max((hitPoint - rayStart).length(), 50.0f);
         mGrabbedObject = dynObj;
         mGrabTargetPosition = hitPoint;
-
-        // Wake up the object (must be outside the body lock to avoid deadlock)
         dynObj->activate();
 
         Log(Debug::Verbose) << "Grabbed object: " << dynObj->getPtr().getCellRef().getRefId();
@@ -1795,6 +1873,11 @@ namespace MWPhysics
         {
             mGrabbedObject->setLinearVelocity(throwVelocity);
         }
+
+        // A held object follows the view much faster than anyone could throw it
+        const osg::Vec3f velocity = mGrabbedObject->getLinearVelocity();
+        if (const float speed = velocity.length(); speed > sMaxThrowSpeed)
+            mGrabbedObject->setLinearVelocity(velocity * (sMaxThrowSpeed / speed));
 
         Log(Debug::Verbose) << "Released object: " << mGrabbedObject->getPtr().getCellRef().getRefId();
 
@@ -1837,11 +1920,11 @@ namespace MWPhysics
         osg::Vec3f displacement = mGrabTargetPosition - currentPos;
         float distance = displacement.length();
 
-        // Movement parameters - tuned for smooth, responsive Oblivion/Skyrim feel
         // Higher values = snappier movement, lower = more floaty
-        constexpr float moveSpeed = 15.0f;      // How fast the object moves toward target (units per second per unit distance)
-        constexpr float maxSpeed = 1500.0f;     // Maximum velocity to prevent extreme speeds
-        constexpr float snapDistance = 1.0f;    // Distance at which we consider the object "arrived"
+        constexpr float moveSpeed
+            = 15.0f; // How fast the object moves toward target (units per second per unit distance)
+        constexpr float maxSpeed = 1500.0f; // Maximum velocity to prevent extreme speeds
+        constexpr float snapDistance = 1.0f; // Distance at which we consider the object "arrived"
 
         osg::Vec3f targetVelocity;
 
@@ -1877,10 +1960,42 @@ namespace MWPhysics
         return MWWorld::Ptr();
     }
 
+    osg::Vec3f PhysicsSystem::getSurfacePoint(
+        const osg::Vec3f& from, const osg::Vec3f& middle, const JPH::BodyID& body) const
+    {
+        const osg::Vec3f direction = middle - from;
+        const JPH::RRayCast ray(Misc::Convert::toJolt<JPH::RVec3>(from), Misc::Convert::toJolt<JPH::Vec3>(direction));
+        JPH::RayCastResult hit;
+        if (!mPhysicsSystem.GetBodyInterface().GetTransformedShape(body).CastRay(ray, hit))
+            return middle;
+        return from + direction * hit.mFraction;
+    }
+
+    void PhysicsSystem::nudgeObjectsPassedByProjectiles()
+    {
+        for (const auto& [_, projectile] : mProjectiles)
+        {
+            for (const Projectile::PassedObject& passed : projectile->takePassedObjects())
+            {
+                auto* const object = static_cast<DynamicObject*>(
+                    static_cast<PtrHolder*>(mTaskScheduler->getUserPointer(passed.mBody)));
+                if (object == nullptr || object == mGrabbedObject)
+                    continue;
+                osg::Vec3f direction = passed.mVelocity;
+                direction.normalize();
+                // Contacts are found for the whole step, also behind the place where the projectile was stopped
+                if (!projectile->isActive()
+                    && (object->getCenterPosition() - projectile->getHitPosition()) * direction > 0.f)
+                    continue;
+                object->push(direction, sNudgeSpeed);
+            }
+        }
+    }
+
     void PhysicsSystem::pushDynamicObjectsFromActors()
     {
-        // For each actor, check if they're overlapping with dynamic objects
-        // and push those objects based on the actor's velocity
+        // Push the objects around an actor that is jumping, falling or knocked back. Objects that an actor walks into
+        // are pushed by the movement solver.
         for (const auto& [_, actor] : mActors)
         {
             if (!actor->isActive())
@@ -1889,14 +2004,12 @@ namespace MWPhysics
             osg::Vec3f actorPos = actor->getSimulationPosition();
             osg::Vec3f actorVelocity = actor->getInertialForce();
 
-            // Also consider movement velocity
-            // The actor's velocity is stored before being consumed
             float actorSpeed = actorVelocity.length();
             if (actorSpeed < 10.0f)
-                continue;  // Actor not moving fast enough to push
+                continue; // Not fast enough to push
 
             osg::Vec3f actorHalfExtents = actor->getHalfExtents();
-            float actorRadius = std::max(actorHalfExtents.x(), actorHalfExtents.y()) + 20.0f;  // Add margin
+            float actorRadius = std::max(actorHalfExtents.x(), actorHalfExtents.y()) + 20.0f; // Add margin
 
             for (auto& [_, dynObj] : mDynamicObjects)
             {
@@ -1917,10 +2030,10 @@ namespace MWPhysics
 
                 // Calculate push direction (away from actor center, mostly horizontal)
                 osg::Vec3f pushDir = toObject;
-                pushDir.z() *= 0.3f;  // Reduce vertical component
+                pushDir.z() *= 0.3f; // Reduce vertical component
                 float pushDist = pushDir.length();
                 if (pushDist < 0.1f)
-                    pushDir = osg::Vec3f(1.0f, 0.0f, 0.0f);  // Default push direction
+                    pushDir = osg::Vec3f(1.0f, 0.0f, 0.0f); // Default push direction
                 else
                     pushDir /= pushDist;
 
@@ -1930,16 +2043,16 @@ namespace MWPhysics
 
                 pushDir.z() += 0.3f; // Add a small upward kick
                 pushDir.normalize();
-                dynObj->push(pushDir, actorSpeed * proximityFactor);
+                dynObj->push(pushDir, std::min(actorSpeed * proximityFactor, sMaxPushSpeed));
             }
         }
     }
 
     void PhysicsSystem::applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
-        float reach, float attackStrength)
+        float reach, float attackStrength, const ObstacleCheck& isObstructed)
     {
         // Cone check parameters - realistic weapon swing arc
-        constexpr float coneAngleCos = 0.707f;  // ~45 degree half-angle cone
+        constexpr float coneAngleCos = 0.707f; // ~45 degree half-angle cone
 
         osg::Vec3f normalizedDir = direction;
         normalizedDir.normalize();
@@ -1965,32 +2078,31 @@ namespace MWPhysics
             if (dot < coneAngleCos)
                 continue;
 
+            if (isObstructed(origin, getSurfacePoint(origin, objPos, dynObj->getPhysicsBody()), dynObj->getPtr()))
+                continue;
+
             // Calculate impulse based on attack strength and distance
             // Closer objects get hit harder
             float distanceFactor = 1.0f - (distance / reach);
-            distanceFactor = std::max(distanceFactor, 0.2f);  // Minimum 20% power
+            distanceFactor = std::max(distanceFactor, 0.2f); // Minimum 20% power
 
             // Base impulse scaled by attack strength
             float mass = dynObj->getMass();
             constexpr float baseImpulse = 500.0f;
             float impulseMagnitude = baseImpulse * attackStrength * distanceFactor * std::max(1.0f, mass * 0.5f);
+            impulseMagnitude = std::min(impulseMagnitude, mass * sMaxPushSpeed); // or light objects would shoot away
 
             // Apply impulse in the swing direction with slight upward component
             osg::Vec3f impulse = normalizedDir * impulseMagnitude;
-            impulse.z() += impulseMagnitude * 0.3f;  // Slight upward kick
+            impulse.z() += impulseMagnitude * 0.3f; // Slight upward kick
 
-            // IMPORTANT: Activate the body BEFORE applying impulse
-            // Otherwise sleeping bodies may ignore the impulse
             dynObj->activate();
             dynObj->applyImpulse(impulse);
-
-            Log(Debug::Verbose) << "Melee hit dynamic object: " << dynObj->getPtr().getCellRef().getRefId()
-                             << " impulse=" << impulseMagnitude << " mass=" << mass << " dist=" << distance;
         }
     }
 
-    bool PhysicsSystem::activateRagdoll(const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton,
-        const osg::Vec3f& hitImpulse)
+    bool PhysicsSystem::activateRagdoll(
+        const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton, const osg::Vec3f& hitImpulse)
     {
         // Check if ragdoll physics is enabled in settings
         if (!Settings::physics().mEnableRagdoll)
@@ -2005,10 +2117,10 @@ namespace MWPhysics
         if (mRagdolls.find(key) != mRagdolls.end())
             return false;
 
-        // Enforce max ragdoll limit - remove oldest/farthest if at limit
+        // Remove a ragdoll if there are too many. It can be any one, also one that is in view.
         if (static_cast<int>(mRagdolls.size()) >= sMaxActiveRagdolls)
         {
-            // Find ragdoll that's been at rest the longest
+            // Prefer one that is at rest
             const MWWorld::LiveCellRefBase* toRemove = nullptr;
             for (const auto& [ragdollKey, ragdoll] : mRagdolls)
             {
@@ -2019,7 +2131,7 @@ namespace MWPhysics
                 }
             }
 
-            // If none at rest, remove the first one
+            // If none is at rest, take any
             if (!toRemove && !mRagdolls.empty())
             {
                 toRemove = mRagdolls.begin()->first;
@@ -2030,7 +2142,7 @@ namespace MWPhysics
                 if (mGrabbedRagdoll == mRagdolls[toRemove].get())
                     releaseGrabbedRagdoll();
                 mRagdolls.erase(toRemove);
-                Log(Debug::Verbose) << "Ragdoll limit reached, removed oldest ragdoll";
+                Log(Debug::Verbose) << "Ragdoll limit reached, removed one";
             }
         }
 
@@ -2039,10 +2151,8 @@ namespace MWPhysics
         osg::Quat rotation = Misc::Convert::makeOsgQuat(ptr.getRefData().getPosition());
         float scale = ptr.getCellRef().getScale();
 
-        // Create the ragdoll using the new wrapper
         auto ragdoll = std::make_shared<RagdollWrapper>(
-            ptr, skeleton, position, rotation, scale,
-            &mPhysicsSystem, mTaskScheduler.get());
+            ptr, skeleton, position, rotation, scale, &mPhysicsSystem, mTaskScheduler.get());
 
         if (!ragdoll->isValid())
         {
@@ -2105,7 +2215,8 @@ namespace MWPhysics
         return mRagdolls.find(ptr.getBase()) != mRagdolls.end();
     }
 
-    bool PhysicsSystem::grabRagdoll(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance)
+    bool PhysicsSystem::grabRagdoll(
+        const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance, const ObstacleCheck& isObstructed)
     {
         // Release any currently held object/ragdoll
         if (mGrabbedObject)
@@ -2128,8 +2239,8 @@ namespace MWPhysics
             if (!ragdoll || !ragdoll->isValid())
                 continue;
 
-            int bodyCount = ragdoll->getBodyCount();
-            for (int i = 0; i < bodyCount; ++i)
+            const std::vector<JPH::BodyID> bodyIds = ragdoll->getBodyIds();
+            for (int i = 0; i < static_cast<int>(bodyIds.size()); ++i)
             {
                 osg::Vec3f bodyPos = ragdoll->getBodyPosition(i);
 
@@ -2152,7 +2263,8 @@ namespace MWPhysics
 
                 // Check if this body is close enough to the ray (within ~30 units)
                 constexpr float grabRadius = 30.0f;
-                if (distToRay < grabRadius && t < closestDistance)
+                if (distToRay < grabRadius && t < closestDistance
+                    && !isObstructed(rayStart, getSurfacePoint(rayStart, bodyPos, bodyIds[i]), ragdoll->getPtr()))
                 {
                     closestDistance = t;
                     closestRagdoll = ragdoll.get();
@@ -2174,9 +2286,8 @@ namespace MWPhysics
         // Activate the ragdoll
         closestRagdoll->activate();
 
-        Log(Debug::Verbose) << "Grabbed ragdoll body " << closestBodyIndex
-                            << " of " << closestRagdoll->getPtr().getCellRef().getRefId()
-                            << " at distance " << closestDistance;
+        Log(Debug::Verbose) << "Grabbed ragdoll body " << closestBodyIndex << " of "
+                            << closestRagdoll->getPtr().getCellRef().getRefId() << " at distance " << closestDistance;
 
         return true;
     }
@@ -2222,9 +2333,9 @@ namespace MWPhysics
         float distance = displacement.length();
 
         // Movement parameters - slightly softer than dynamic objects for ragdoll feel
-        constexpr float moveSpeed = 12.0f;      // How fast the body moves toward target
-        constexpr float maxSpeed = 1200.0f;     // Maximum velocity
-        constexpr float snapDistance = 1.0f;    // Distance at which we consider arrived
+        constexpr float moveSpeed = 12.0f; // How fast the body moves toward target
+        constexpr float maxSpeed = 500.0f; // Maximum velocity, more would tear at the joints
+        constexpr float snapDistance = 1.0f; // Distance at which we consider arrived
 
         osg::Vec3f targetVelocity;
 

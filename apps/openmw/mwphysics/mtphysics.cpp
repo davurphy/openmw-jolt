@@ -12,7 +12,7 @@
 #include <thread>
 #include <variant>
 
-// IMPORTANT: Jolt/Jolt.h must be included first before any other Jolt headers
+// Jolt/Jolt.h must be included before any other Jolt header
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Core/JobSystem.h>
@@ -284,8 +284,8 @@ namespace
 
 namespace MWPhysics
 {
-    PhysicsTaskScheduler::PhysicsTaskScheduler(float physicsDt, JPH::PhysicsSystem* physicsSystem,
-        DebugDrawer* debugDrawer, JPH::JobSystem* jobSystem)
+    PhysicsTaskScheduler::PhysicsTaskScheduler(
+        float physicsDt, JPH::PhysicsSystem* physicsSystem, DebugDrawer* debugDrawer, JPH::JobSystem* jobSystem)
         : mPhysicsSystem(physicsSystem)
         , mJobSystem(jobSystem)
         , mDefaultPhysicsDt(physicsDt)
@@ -524,7 +524,6 @@ namespace MWPhysics
         }
         else
         {
-            // Immediate addition (legacy path)
             mPhysicsSystem->GetBodyInterface().AddBody(
                 joltBody->GetID(), activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
         }
@@ -557,7 +556,7 @@ namespace MWPhysics
         if (mPendingAddBodies.empty())
             return;
 
-        // Filter out any invalid body IDs (shouldn't happen but safety check)
+        // Filter out any invalid body IDs, which should not happen
         std::vector<JPH::BodyID> validBodies;
         validBodies.reserve(mPendingAddBodies.size());
         for (const JPH::BodyID& id : mPendingAddBodies)
@@ -578,13 +577,12 @@ namespace MWPhysics
 
         // Use Jolt's batch addition API for efficient broadphase construction
         // AddBodiesPrepare prepares the broadphase for bulk insertion
-        JPH::BodyInterface::AddState addState = bodyInterface.AddBodiesPrepare(
-            validBodies.data(), static_cast<int>(validBodies.size()));
+        JPH::BodyInterface::AddState addState
+            = bodyInterface.AddBodiesPrepare(validBodies.data(), static_cast<int>(validBodies.size()));
 
         // AddBodiesFinalize completes the addition with proper broadphase structure
         bodyInterface.AddBodiesFinalize(
-            validBodies.data(), static_cast<int>(validBodies.size()),
-            addState, JPH::EActivation::DontActivate);
+            validBodies.data(), static_cast<int>(validBodies.size()), addState, JPH::EActivation::DontActivate);
 
         mPendingAddBodies.clear();
     }
@@ -682,6 +680,8 @@ namespace MWPhysics
         JPH::RayCastSettings settings;
         settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
         JPH::AnyHitCollisionCollector<JPH::CastRayCollector> collector;
+        // Animated shapes are changed under this mutex. Jolt does not hold the body lock while it tests the shape.
+        const MaybeLock lock(mSimulationMutex, mLockingPolicy);
         mPhysicsSystem->GetNarrowPhaseQuery().CastRay(
             ray, settings, collector, broadphaseLayerFilter, objectLayerFilter);
         return !collector.HadHit();

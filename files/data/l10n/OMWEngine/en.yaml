@@ -267,8 +267,7 @@ EnableDynamicObjectsTooltip: |-
 EnableBuoyancy: "Object Buoyancy"
 EnableBuoyancyTooltip: |-
     Enable buoyancy for dynamic objects.
-    When enabled, dynamic objects will float in water and respond to water physics.
-    Objects will bob and drift realistically when thrown into water.
+    When enabled, dynamic objects that are light for their size float in water and heavy ones sink.
 EnableRagdoll: "Ragdoll Physics"
 EnableRagdollTooltip: |-
     Enable ragdoll physics for dead actors.

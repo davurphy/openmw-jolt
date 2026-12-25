@@ -104,7 +104,7 @@ namespace MWRender
             MWBase::Environment::get().getResourceSystem()->getSceneManager()->recreateShaders(mTrisGeometry, "debug");
             MWBase::Environment::get().getResourceSystem()->getSceneManager()->recreateShaders(mShapesRoot, "debug");
 
-            // Create empty batch of triagnles
+            // Create empty batch of triangles
             Vertex emptyVertex{ JPH::Float3(0, 0, 0), JPH::Float3(1, 0, 0), JPH::Float2(0, 0), Color::sWhite };
             uint32_t emptyIndices[] = { 0, 0, 0 };
             mEmptyBatch = CreateTriangleBatch(&emptyVertex, 1, emptyIndices, 3);
@@ -344,7 +344,6 @@ namespace MWRender
     void JoltDebugDrawer::DrawText3D(
         JPH::RVec3Arg inPosition, const std::string_view& inString, JPH::ColorArg inColor, float inHeight)
     {
-        // TODO: This could be implemented for better physics debugging, but given OpenMW's lack of actual physics
-        // I don't think its a worth it right now for the cost of implementing this.
+        // Not implemented: nothing that is drawn here has text
     }
 }

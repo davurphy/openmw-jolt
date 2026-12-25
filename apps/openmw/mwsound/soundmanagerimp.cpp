@@ -759,7 +759,7 @@ namespace MWSound
         // We must immediately remove entries from the maps, not just finish the sounds.
         // The deferred cleanup in updateSounds() would try to access ptr.getRefData() on
         // objects that have been destroyed when the cell was unloaded, causing a crash.
-        for (auto it = mActiveSounds.begin(); it != mActiveSounds.end(); )
+        for (auto it = mActiveSounds.begin(); it != mActiveSounds.end();)
         {
             if (it->first != nullptr && it->first != MWMechanics::getPlayer().mRef && it->second.mCell == cell)
             {
@@ -774,7 +774,7 @@ namespace MWSound
                 ++it;
         }
 
-        for (auto it = mSaySoundsQueue.begin(); it != mSaySoundsQueue.end(); )
+        for (auto it = mSaySoundsQueue.begin(); it != mSaySoundsQueue.end();)
         {
             if (it->first != nullptr && it->first != MWMechanics::getPlayer().mRef && it->second.mCell == cell)
             {
@@ -785,7 +785,7 @@ namespace MWSound
                 ++it;
         }
 
-        for (auto it = mActiveSaySounds.begin(); it != mActiveSaySounds.end(); )
+        for (auto it = mActiveSaySounds.begin(); it != mActiveSaySounds.end();)
         {
             if (it->first != nullptr && it->first != MWMechanics::getPlayer().mRef && it->second.mCell == cell)
             {

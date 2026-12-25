@@ -77,7 +77,7 @@ namespace MWMechanics
     bool AiEscort::execute(
         const MWWorld::Ptr& actor, CharacterController& characterController, AiState& state, float duration)
     {
-        // Safety check: actor must be valid and in a cell
+        // The actor must be valid and in a cell
         if (actor.isEmpty() || !actor.isInCell())
             return true;
 

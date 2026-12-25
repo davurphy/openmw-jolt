@@ -101,6 +101,7 @@ file(GLOB UNITTEST_SRC_FILES
     resource/testfgfilemanager.cpp
     resource/testmultiobjectcache.cpp
     resource/testobjectcache.cpp
+    resource/testphysicsshape.cpp
     resource/testresourcesystem.cpp
 
     vfs/testfilesystemarchive.cpp

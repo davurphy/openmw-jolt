@@ -5,8 +5,8 @@
 #include <osg/Vec3f>
 
 #include <Jolt/Jolt.h>
-#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 #include <Jolt/Skeleton/Skeleton.h>
 
 #include <string>
@@ -23,12 +23,17 @@ namespace MWPhysics
     /// Configuration for a single joint in the ragdoll
     struct JointConfig
     {
-        float mass = 1.0f;              // Relative mass (will be normalized)
-        float swingLimit = 0.5f;        // Swing cone half-angle in radians
-        float twistMinLimit = -0.3f;    // Twist min angle in radians
-        float twistMaxLimit = 0.3f;     // Twist max angle in radians
+        float mass = 1.0f; // Relative mass (will be normalized)
+        float swingLimit = 0.5f; // Swing cone half-angle in radians
+        float twistMinLimit = -0.3f; // Twist min angle in radians
+        float twistMaxLimit = 0.3f; // Twist max angle in radians
 
-        enum class ShapeType { Capsule, Box, Sphere };
+        enum class ShapeType
+        {
+            Capsule,
+            Box,
+            Sphere
+        };
         ShapeType shapeType = ShapeType::Capsule;
 
         // Shape scale multiplier (1.0 = full bone length)
@@ -44,7 +49,7 @@ namespace MWPhysics
         int joltJointIndex = -1;
         osg::Vec3f worldPosition;
         osg::Quat worldRotation;
-        osg::Vec3f boneDirection;  // Direction to child bone (normalized, world space)
+        osg::Vec3f boneDirection; // Direction to child bone (normalized, world space)
         float boneLength = 15.0f;
     };
 
@@ -65,11 +70,7 @@ namespace MWPhysics
         /// @param overrides Optional per-bone configuration overrides (by lowercase bone name)
         /// @return RagdollSettings ready to create a Ragdoll, or nullptr on failure
         static JPH::Ref<JPH::RagdollSettings> build(
-            SceneUtil::Skeleton* osgSkeleton,
-            float totalMass,
-            float scale,
-            const JointConfigMap* overrides = nullptr
-        );
+            SceneUtil::Skeleton* osgSkeleton, float totalMass, float scale, const JointConfigMap* overrides = nullptr);
 
         /// Get default joint config for common bone types based on name heuristics
         static JointConfig getDefaultConfig(const std::string& boneName);
@@ -79,18 +80,11 @@ namespace MWPhysics
 
     private:
         /// Create collision shape for a bone
-        static JPH::Ref<JPH::Shape> createBoneShape(
-            const BoneData& bone,
-            const JointConfig& config,
-            float scale
-        );
+        static JPH::Ref<JPH::Shape> createBoneShape(const BoneData& bone, const JointConfig& config, float scale);
 
         /// Create constraint settings for a joint
         static JPH::Ref<JPH::TwoBodyConstraintSettings> createConstraintSettings(
-            const BoneData& parentBone,
-            const BoneData& childBone,
-            const JointConfig& config
-        );
+            const BoneData& parentBone, const BoneData& childBone, const JointConfig& config);
 
         /// Get world matrix for a node
         static osg::Matrix getWorldMatrix(osg::Node* node);

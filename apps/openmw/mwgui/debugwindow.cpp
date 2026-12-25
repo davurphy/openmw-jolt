@@ -161,7 +161,6 @@ namespace MWGui
         mPhysicsProfilerEdit->setCaption("OpenMW was not compiled with Jolt profiling flag.");
 #else
         mPhysicsProfilerEdit->setCaption("Jolt profiling currently disabled.");
-        // JPH_PROFILE_DUMP("dumper");
 #endif
         mPhysicsProfilerEdit->setVScrollPosition(std::min(previousPos, mPhysicsProfilerEdit->getVScrollRange() - 1));
     }

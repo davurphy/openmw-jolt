@@ -1,15 +1,15 @@
 # Jolt Physics Implementation for OpenMW
 
-This document describes the Jolt Physics integration that replaces the previous Bullet physics engine, implementing Oblivion-style physics with buoyancy and WIP ragdoll support.
+This document describes the Jolt Physics integration that replaces the previous Bullet physics engine, and the features built on it: movable items, buoyancy and experimental ragdolls.
 
 ## Overview
 
-The implementation spans ~10,000 lines across 39 files in `apps/openmw/mwphysics/`. Key features:
+The implementation is in `apps/openmw/mwphysics/`. Key features:
 - Full Jolt Physics integration with proper layer/filter system
 - Dynamic objects with realistic physics (items can be pushed, thrown, knocked around)
 - Buoyancy system using Jolt's built-in `ApplyBuoyancyImpulse`
-- WIP ragdoll system using `JPH::RagdollSettings`
-- Object grabbing (Oblivion/Skyrim style telekinesis)
+- Experimental ragdoll system using `JPH::RagdollSettings`, off by default
+- Grabbing and throwing of items and ragdolls by holding the activate key
 
 ## Architecture
 
@@ -26,15 +26,15 @@ WATER        (1<<5)  - Water bodies (for water-walking detection)
 CAMERA_ONLY  (1<<6)  - Camera collision only
 VISUAL_ONLY  (1<<7)  - Visual collision only
 DYNAMIC_WORLD(1<<8)  - Dynamic objects (items that can be pushed)
-DEBRIS       (1<<9)  - Corpses, effects (only collides with static)
-SENSOR       (1<<10) - Trigger volumes
+DEBRIS       (1<<9)  - Ragdolls and dead actors (collides with static geometry, doors and dynamic objects)
+SENSOR       (1<<10) - Trigger volumes (not used yet)
 ```
 
 **Broad-Phase Layers** (4 total):
 - `WORLD` - Static geometry
 - `MOVING` - Actors, projectiles, dynamic objects
-- `DEBRIS` - Corpses and effects
-- `SENSOR` - Trigger volumes
+- `DEBRIS` - Ragdolls and dead actors
+- `SENSOR` - Trigger volumes (not used yet)
 
 **Key Design Decision**: `DYNAMIC_WORLD` does NOT collide with `WATER` layer. Instead, buoyancy forces are applied via `ApplyBuoyancyImpulse()`.
 
@@ -50,11 +50,12 @@ SENSOR       (1<<10) - Trigger volumes
 | `DynamicObject` | dynamicobject.cpp | Physics-driven items with buoyancy |
 | `RagdollWrapper` | ragdollwrapper.cpp | Runtime ragdoll management |
 | `RagdollSettingsBuilder` | ragdollbuilder.cpp | Constructs ragdoll from OSG skeleton |
+| `RagdollSkeletonMapper` | skeletonmapper.cpp | Moves the bones of the model to where the ragdoll is |
+| `CollisionShapeConfig` | collisionshapeconfig.cpp | Reads `collision-shapes.yaml` |
 
 ### Filter Classes (`joltfilters.hpp`)
 
-- `MultiBroadPhaseLayerFilter` - Filter by multiple broad-phase layers
-- `MultiObjectLayerFilter` - Filter by multiple object layers
+- `MaskedBroadPhaseLayerFilter` - Filter by a mask of broad-phase layers
 - `MaskedObjectLayerFilter` - Filter by layer bitmask
 - `JoltTargetBodiesFilter` - Include/exclude specific bodies
 
@@ -63,7 +64,7 @@ SENSOR       (1<<10) - Trigger volumes
 Dynamic objects use convex approximations of mesh shapes since Jolt's `MeshShape` cannot collide with other meshes or heightfields.
 
 **Shape Types** (configured in `collision-shapes.yaml`):
-- `Box` - Default, AABB-based
+- `Box` - Default, the bounding box of the model
 - `Sphere` - Maximum extent as radius
 - `Capsule` - Average XY as radius, Z as height
 - `Cylinder` - Same as capsule but cylindrical
@@ -77,6 +78,14 @@ restitution = 0.3f;
 motionQuality = LinearCast;  // Continuous collision detection
 ```
 
+The mass is the weight of the item. `applyRollingResistance` stops round items on ground that is almost flat, which Jolt does
+not do by itself. Items added while a cell loads stay asleep until something touches them.
+
+Arrows and spells do not stop at dynamic objects. `Projectile::onContactValidate` rejects the contact, and
+`nudgeObjectsPassedByProjectiles` gives the object a small push after the step.
+
+An item that falls below the level is put back where it last lay still (`moveDynamicObjects`).
+
 ## Buoyancy System
 
 Buoyancy is applied per-physics-substep (not per-frame) to maintain frame-rate independence:
@@ -84,31 +93,37 @@ Buoyancy is applied per-physics-substep (not per-frame) to maintain frame-rate i
 ```cpp
 while (mTimeAccumJolt >= mPhysicsDt)
 {
-    for (auto& dynObj : mDynamicObjects)
+    mTimeAccumJolt -= mPhysicsDt;
+    for (auto& [_, dynObj] : mDynamicObjects)
     {
         if (dynObj->isInWaterZone())
             dynObj->updateBuoyancy(waterHeight, gravity, mPhysicsDt);
     }
-    mPhysicsSystem->Update(mPhysicsDt, ...);
+    mPhysicsSystem.Update(mPhysicsDt, ...);
 }
 ```
 
-**Water Zone Tracking**: Objects have an `mInWaterZone` flag updated once per frame. Only objects within 500 units above water level get buoyancy processing. This optimization prevents O(n) checks every substep for objects far from water.
+**Water Zone Tracking**: Objects have an `mInWaterZone` flag updated once per frame. Only objects under water or less than 500 units above it get buoyancy processing. Objects that are asleep are left alone, so things on the sea bed stay there.
 
 **Buoyancy Parameters**:
 ```cpp
-buoyancy = 1.2f;      // Slightly buoyant (objects float)
+buoyancy = mFloats ? 1.2f : 0.5f; // more than 1 rises, less than 1 sinks
 linearDrag = 0.5f;    // Water resistance
 angularDrag = 0.05f;  // Rotational damping
 ```
 
-## Ragdoll System (WIP)
+An object floats if it weighs less than 0.0005 per cubic unit of its simple shape (`isLightForItsSize`). That is only a rough
+guess: an iron ladle floats and some wooden bowls sink.
 
-Uses Jolt's built-in `JPH::Ragdoll` with `JPH::RagdollSettings`.
+## Ragdoll System (experimental)
+
+Uses Jolt's built-in `JPH::Ragdoll` with `JPH::RagdollSettings`. At most 20 exist at a time; after that one that is at rest is
+removed, or any other if there is none.
 
 ### Physics Hierarchy
 
-20 bones with anatomically correct parent relationships (differs from OSG hierarchy):
+20 bones with anatomically correct parent relationships (differs from OSG hierarchy). Bones that a skeleton lacks are left out,
+together with everything that hangs on them:
 ```
 Pelvis (root)
 ├── Spine → Spine1 → Spine2
@@ -127,59 +142,68 @@ Pelvis (root)
 
 ### Constraints
 
-Uses `SwingTwistConstraint` with anatomically correct limits:
+Uses `SwingTwistConstraint` for all joints, with these limits:
 - Spine: ±9° twist, ~15° swing
 - Neck: ±23° twist/swing
 - Shoulder: ±34° twist, ~46° swing
-- Elbow/Knee: 0-115° (one-way bend)
+- Elbow/Knee: 0-115° twist, ~9° swing. This is a known fault: they turn around the length of the limb and hardly bend. They
+  should be hinges.
 
 ### Transform Synchronization
 
-`RagdollWrapper::updateBoneTransforms()`:
-1. Collect all body world transforms from Jolt
-2. Move Bip01 (skeleton root) to follow pelvis physics body
-3. Compute local transforms for each bone relative to physics parent
-4. Apply via `NifOsg::MatrixTransform::setRotation()`
+`RagdollWrapper::updateBoneTransforms()` calls `RagdollSkeletonMapper::mapRagdollToOsg()` every frame:
+1. Get the pose of the ragdoll from Jolt
+2. Map it to all bones of the model with `JPH::SkeletonMapper`, which also places the bones that have no body
+3. Move Bip01, the parent of the pelvis, so that the pelvis is where its body is
+4. Compute the transform of each bone relative to its parent and apply it with `NifOsg::MatrixTransform`
 
-**Critical**: Uses `OffsetCenterOfMassShape` to keep COM at joint position for proper constraint behavior.
+The model is not drawn correctly for actors that are not at normal size, because the mapper does not take the scale into
+account.
+
+`OffsetCenterOfMassShape` puts the centre of mass at the joint, because the builder gives the positions of the joints relative
+to the origin of the bone and `LocalToBodyCOM` expects them relative to the centre of mass. Jolt does not require this. It
+would be better to subtract the centre of mass from the positions: now gravity cannot turn a limb around its joint.
 
 ## Thread Safety
 
-- All body access uses `JPH::BodyLockRead/Write`
+- Bodies are accessed through `JPH::BodyInterface` or a `JPH::BodyLockRead/Write`. The exceptions are contact callbacks, where
+  Jolt holds the locks, and code that runs while no simulation does
+- Contact callbacks run in Jolt's jobs and must not change bodies. Remember what to do and do it after the step
 - `PhysicsTaskScheduler` manages simulation mutex
 - Batch body removal via `flushBodyRemovals()` to avoid mid-simulation modifications
 
 ## Object Grabbing
 
-Oblivion/Skyrim-style object interaction:
+Holding the activate key for 0.2 seconds grabs the item or ragdoll under the crosshair, a tap activates it as usual
+(`ActionManager`). `MWWorld::World` has these functions:
 
 ```cpp
 grabObject(rayStart, rayDir, maxDistance);   // Start grabbing
 updateGrabbedObject(targetPosition);          // Each frame
-releaseGrabbedObject(throwVelocity);          // Release with optional throw
+releaseGrabbedObject(throwVelocity);          // Release, the object keeps its speed
 ```
 
-Also supports ragdoll grabbing for dragging corpses.
+`World::isObstructed` stops the player from grabbing or hitting things through walls. It uses what is drawn and not the
+collision shapes, because those of many shelves and tables also cover the things that lie on them. Grabbing an item that belongs
+to someone else is a theft if it is seen (`MechanicsManager::itemGrabbed`). The Telekinesis effect does not reach further.
 
-## Known Issues / TODOs
+## Known Issues
 
-| Location | Issue |
-|----------|-------|
-| `water.cpp:16` | Water uses placeholder 1M x 1M box, needs proper shape |
-| `trace.cpp:55` | Motion direction may be backwards |
-| `actorconvexcallback.hpp:94` | Standing on actors walking up slopes has issues |
-| Ragdoll | WIP - needs thorough testing across skeleton types |
+- Ragdolls: the knees and elbows, the size of the actor and the centre of mass, as described above. Few creatures have a skeleton
+  that fits the list of bones. A corpse goes back to where the actor died when the game is loaded.
+- An item that lies on something that is removed stays in the air until it is touched, unless that was a ragdoll.
+- A floating item that is asleep does not notice when the water level changes.
 
 ## Performance Considerations
 
-1. **Buoyancy Loop**: Uses water zone tracking to skip objects far from water
+1. **Buoyancy Loop**: Uses water zone tracking to skip objects far above the water
 2. **Batch Removal**: Bodies queued and removed in batches via `flushBodyRemovals()`
 3. **Job System**: Configurable thread count via `Settings::physics().mAsyncNumThreads`
 4. **Sleeping**: Dynamic objects sleep when at rest (`AllowSleeping = true`)
 
 ## Initialization
 
-Jolt global state (allocator, factory, types) is initialized in `main()` before `PhysicsSystem` construction:
+The constructor of `PhysicsSystem` sets up Jolt's global state (allocator, factory, types), and its destructor takes it down:
 
 ```cpp
 JPH::RegisterDefaultAllocator();
@@ -187,11 +211,12 @@ JPH::Factory::sInstance = new JPH::Factory();
 JPH::RegisterTypes();
 ```
 
-These persist for application lifetime - do NOT call `UnregisterTypes()` in destructor.
+Nothing that uses Jolt may be created before or destroyed after it. The command line tools and the tests do the same in `main()`.
 
 ## Debug Rendering
 
-Toggle with `PhysicsSystem::toggleDebugRendering()`. Uses `MWRender::JoltDebugDrawer` for:
-- Collision shape visualization
-- Contact point display
-- Body state (active/sleeping)
+Toggle with the console command `ToggleCollisionBoxes` (`tcb`), which calls `PhysicsSystem::toggleDebugRendering()`. Uses
+`MWRender::JoltDebugDrawer` for:
+- Collision shapes
+- Contact points
+- Joints of ragdolls and their limits

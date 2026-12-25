@@ -1195,7 +1195,7 @@ namespace MWMechanics
         const auto world = MWBase::Environment::get().getWorld();
         if (world->isInStorm())
         {
-            // Safety check: getBaseNode() can be null during cell transitions
+            // getBaseNode() can be null during cell transitions
             if (!mPtr.getRefData().getBaseNode())
                 return;
 

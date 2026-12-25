@@ -3,16 +3,17 @@
 #include "joltlayers.hpp"
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/sceneutil/skeleton.hpp>
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 
 #include <osg/NodeVisitor>
@@ -28,56 +29,72 @@ namespace MWPhysics
         // Key = bone name (lowercase), Value = parent bone name (lowercase), empty for root.
         const std::unordered_map<std::string, std::string> sPhysicsHierarchy = {
             // Root
-            {"bip01 pelvis", ""},
+            { "bip01 pelvis", "" },
 
             // Spine chain
-            {"bip01 spine", "bip01 pelvis"},
-            {"bip01 spine1", "bip01 spine"},
-            {"bip01 spine2", "bip01 spine1"},
+            { "bip01 spine", "bip01 pelvis" },
+            { "bip01 spine1", "bip01 spine" },
+            { "bip01 spine2", "bip01 spine1" },
 
             // Head chain
-            {"bip01 neck", "bip01 spine2"},
-            {"bip01 head", "bip01 neck"},
+            { "bip01 neck", "bip01 spine2" },
+            { "bip01 head", "bip01 neck" },
 
             // Left arm
-            {"bip01 l clavicle", "bip01 spine2"},
-            {"bip01 l upperarm", "bip01 l clavicle"},
-            {"bip01 l forearm", "bip01 l upperarm"},
-            {"bip01 l hand", "bip01 l forearm"},
+            { "bip01 l clavicle", "bip01 spine2" },
+            { "bip01 l upperarm", "bip01 l clavicle" },
+            { "bip01 l forearm", "bip01 l upperarm" },
+            { "bip01 l hand", "bip01 l forearm" },
 
             // Right arm
-            {"bip01 r clavicle", "bip01 spine2"},
-            {"bip01 r upperarm", "bip01 r clavicle"},
-            {"bip01 r forearm", "bip01 r upperarm"},
-            {"bip01 r hand", "bip01 r forearm"},
+            { "bip01 r clavicle", "bip01 spine2" },
+            { "bip01 r upperarm", "bip01 r clavicle" },
+            { "bip01 r forearm", "bip01 r upperarm" },
+            { "bip01 r hand", "bip01 r forearm" },
 
             // Left leg
-            {"bip01 l thigh", "bip01 pelvis"},
-            {"bip01 l calf", "bip01 l thigh"},
-            {"bip01 l foot", "bip01 l calf"},
+            { "bip01 l thigh", "bip01 pelvis" },
+            { "bip01 l calf", "bip01 l thigh" },
+            { "bip01 l foot", "bip01 l calf" },
 
             // Right leg
-            {"bip01 r thigh", "bip01 pelvis"},
-            {"bip01 r calf", "bip01 r thigh"},
-            {"bip01 r foot", "bip01 r calf"},
+            { "bip01 r thigh", "bip01 pelvis" },
+            { "bip01 r calf", "bip01 r thigh" },
+            { "bip01 r foot", "bip01 r calf" },
         };
 
         // Processing order ensures parents are processed before children
         const std::vector<std::string> sProcessingOrder = {
             "bip01 pelvis",
-            "bip01 spine", "bip01 spine1", "bip01 spine2",
-            "bip01 neck", "bip01 head",
-            "bip01 l clavicle", "bip01 l upperarm", "bip01 l forearm", "bip01 l hand",
-            "bip01 r clavicle", "bip01 r upperarm", "bip01 r forearm", "bip01 r hand",
-            "bip01 l thigh", "bip01 l calf", "bip01 l foot",
-            "bip01 r thigh", "bip01 r calf", "bip01 r foot",
+            "bip01 spine",
+            "bip01 spine1",
+            "bip01 spine2",
+            "bip01 neck",
+            "bip01 head",
+            "bip01 l clavicle",
+            "bip01 l upperarm",
+            "bip01 l forearm",
+            "bip01 l hand",
+            "bip01 r clavicle",
+            "bip01 r upperarm",
+            "bip01 r forearm",
+            "bip01 r hand",
+            "bip01 l thigh",
+            "bip01 l calf",
+            "bip01 l foot",
+            "bip01 r thigh",
+            "bip01 r calf",
+            "bip01 r foot",
         };
 
         // Visitor to collect bone nodes
         class CollectBonesVisitor : public osg::NodeVisitor
         {
         public:
-            CollectBonesVisitor() : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN) {}
+            CollectBonesVisitor()
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            {
+            }
 
             void apply(osg::MatrixTransform& node) override
             {
@@ -222,9 +239,7 @@ namespace MWPhysics
     }
 
     JPH::Ref<JPH::Shape> RagdollSettingsBuilder::createBoneShape(
-        const BoneData& bone,
-        const JointConfig& config,
-        float scale)
+        const BoneData& bone, const JointConfig& config, float scale)
     {
         const float shapeScale = config.shapeScale;
         float length = bone.boneLength;
@@ -234,8 +249,7 @@ namespace MWPhysics
         length = std::max(length, 8.0f * scale);
         width = std::max(width, 4.0f * scale);
 
-        // Calculate local bone direction from world rotation
-        // The bone points along its local Z axis in the bind pose
+        // Direction of the bone in its own space. Bones do not have a fixed axis that points along them.
         osg::Vec3f localBoneDir = bone.worldRotation.inverse() * bone.boneDirection;
         if (localBoneDir.length2() < 0.001f)
             localBoneDir = osg::Vec3f(0, 0, 1);
@@ -252,10 +266,8 @@ namespace MWPhysics
             case JointConfig::ShapeType::Sphere:
             {
                 float radius = length * 0.4f * shapeScale;
-                shape = new JPH::RotatedTranslatedShape(
-                    Misc::Convert::toJolt<JPH::Vec3>(shapeCenter),
-                    JPH::Quat::sIdentity(),
-                    new JPH::SphereShape(radius));
+                shape = new JPH::RotatedTranslatedShape(Misc::Convert::toJolt<JPH::Vec3>(shapeCenter),
+                    JPH::Quat::sIdentity(), new JPH::SphereShape(radius));
                 break;
             }
             case JointConfig::ShapeType::Box:
@@ -267,10 +279,8 @@ namespace MWPhysics
                 osg::Quat boxRot;
                 boxRot.makeRotate(osg::Vec3f(0, 0, 1), localBoneDir);
 
-                shape = new JPH::RotatedTranslatedShape(
-                    Misc::Convert::toJolt<JPH::Vec3>(shapeCenter),
-                    Misc::Convert::toJolt(boxRot),
-                    new JPH::BoxShape(JPH::Vec3(halfX, halfY, halfZ)));
+                shape = new JPH::RotatedTranslatedShape(Misc::Convert::toJolt<JPH::Vec3>(shapeCenter),
+                    Misc::Convert::toJolt(boxRot), new JPH::BoxShape(JPH::Vec3(halfX, halfY, halfZ)));
                 break;
             }
             case JointConfig::ShapeType::Capsule:
@@ -288,15 +298,15 @@ namespace MWPhysics
                 osg::Quat capsuleRot;
                 capsuleRot.makeRotate(osg::Vec3f(0, 1, 0), localBoneDir);
 
-                shape = new JPH::RotatedTranslatedShape(
-                    Misc::Convert::toJolt<JPH::Vec3>(shapeCenter),
-                    Misc::Convert::toJolt(capsuleRot),
-                    new JPH::CapsuleShape(halfHeight, radius));
+                shape = new JPH::RotatedTranslatedShape(Misc::Convert::toJolt<JPH::Vec3>(shapeCenter),
+                    Misc::Convert::toJolt(capsuleRot), new JPH::CapsuleShape(halfHeight, radius));
                 break;
             }
         }
 
-        // Move center of mass to body origin (joint position) for proper constraint behavior
+        // Move the center of mass to the body origin (joint position), because createConstraintSettings gives the
+        // positions of the joints relative to the origin and Jolt expects them relative to the center of mass.
+        // A drawback is that gravity cannot turn a limb around its own joint, so it settles stiffly.
         JPH::Vec3 comOffset = shape->GetCenterOfMass();
         if (comOffset.LengthSq() > 0.0001f)
             shape = new JPH::OffsetCenterOfMassShape(shape, -comOffset);
@@ -305,9 +315,7 @@ namespace MWPhysics
     }
 
     JPH::Ref<JPH::TwoBodyConstraintSettings> RagdollSettingsBuilder::createConstraintSettings(
-        const BoneData& parentBone,
-        const BoneData& childBone,
-        const JointConfig& config)
+        const BoneData& parentBone, const BoneData& childBone, const JointConfig& config)
     {
         auto settings = new JPH::SwingTwistConstraintSettings;
         settings->mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
@@ -378,10 +386,7 @@ namespace MWPhysics
     }
 
     JPH::Ref<JPH::RagdollSettings> RagdollSettingsBuilder::build(
-        SceneUtil::Skeleton* osgSkeleton,
-        float totalMass,
-        float scale,
-        const JointConfigMap* overrides)
+        SceneUtil::Skeleton* osgSkeleton, float totalMass, float scale, const JointConfigMap* overrides)
     {
         if (!osgSkeleton)
         {
@@ -392,8 +397,6 @@ namespace MWPhysics
         // Collect OSG bones
         CollectBonesVisitor collector;
         osgSkeleton->accept(collector);
-
-        Log(Debug::Verbose) << "RagdollSettingsBuilder: Found " << collector.mBones.size() << " bones";
 
         // Build bone data for physics bones
         std::unordered_map<std::string, BoneData> boneDataMap;
@@ -407,10 +410,7 @@ namespace MWPhysics
         {
             auto nodeIt = collector.mBones.find(boneName);
             if (nodeIt == collector.mBones.end())
-            {
-                Log(Debug::Verbose) << "RagdollSettingsBuilder: Bone not found: " << boneName;
                 continue;
-            }
 
             osg::MatrixTransform* boneNode = nodeIt->second;
             std::string parentName = getPhysicsParent(boneName);
@@ -421,17 +421,13 @@ namespace MWPhysics
             {
                 auto parentIt = boneToJoltIndex.find(parentName);
                 if (parentIt == boneToJoltIndex.end())
-                {
-                    Log(Debug::Warning) << "RagdollSettingsBuilder: Parent not processed: " << parentName;
-                    continue;
-                }
+                    continue; // the skeleton lacks the parent, so this bone gets no body either
                 parentJoltIndex = parentIt->second;
             }
 
             // Create Jolt joint
-            int joltIndex = (parentJoltIndex >= 0)
-                ? joltSkeleton->AddJoint(boneName.c_str(), parentJoltIndex)
-                : joltSkeleton->AddJoint(boneName.c_str());
+            int joltIndex = (parentJoltIndex >= 0) ? joltSkeleton->AddJoint(boneName.c_str(), parentJoltIndex)
+                                                   : joltSkeleton->AddJoint(boneName.c_str());
             boneToJoltIndex[boneName] = joltIndex;
 
             // Collect bone data
@@ -508,6 +504,7 @@ namespace MWPhysics
 
             part.mLinearDamping = 0.5f;
             part.mAngularDamping = 0.8f;
+            part.mMaxLinearVelocity = -Constants::MaxFallSpeed;
             part.mFriction = 0.8f;
             part.mRestitution = 0.0f;
             part.mMotionQuality = JPH::EMotionQuality::LinearCast;
@@ -545,9 +542,6 @@ namespace MWPhysics
 
         if (!settings->Stabilize())
             Log(Debug::Warning) << "RagdollSettingsBuilder: Failed to stabilize constraints";
-
-        Log(Debug::Debug) << "RagdollSettingsBuilder: Created ragdoll with "
-                         << settings->mParts.size() << " parts";
 
         return settings;
     }

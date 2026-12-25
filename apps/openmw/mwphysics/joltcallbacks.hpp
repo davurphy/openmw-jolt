@@ -66,7 +66,7 @@ namespace MWPhysics
 
             const JPH::Body& body = lock.GetBody();
 
-            // Skip sensors, unlikely to happen but just incase
+            // Skip sensors, unlikely to happen but just in case
             if (body.IsSensor())
                 return;
 
@@ -77,11 +77,12 @@ namespace MWPhysics
             {
                 PtrHolder* holder = Misc::Convert::toPointerFromUserData<PtrHolder>(userData);
                 if (holder)
-                    mResult.emplace_back(ContactPoint{ holder->getPtr(), Misc::Convert::toOsg(inResult.mContactPointOn2),
-                        Misc::Convert::toOsg(inResult.mPenetrationAxis.Normalized()) });
+                    mResult.emplace_back(
+                        ContactPoint{ holder->getPtr(), Misc::Convert::toOsg(inResult.mContactPointOn2),
+                            Misc::Convert::toOsg(inResult.mPenetrationAxis.Normalized()) });
             }
 
-            // NOTE: unlike other jolt collectors, dont call UpdateEarlyOutFraction in this method as we want ALL HITS
+            // Unlike other collectors this does not call UpdateEarlyOutFraction, because all hits are wanted
         }
 
         std::vector<ContactPoint> mResult;

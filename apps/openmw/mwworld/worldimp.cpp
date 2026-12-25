@@ -6,8 +6,8 @@
 
 #include <osg/Group>
 
-#include <Jolt/Jolt.h>
 #include <Jolt/Geometry/RayAABox.h>
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 #include <components/debug/debuglog.hpp>
@@ -265,7 +265,8 @@ namespace MWWorld
     void World::init(Debug::Level maxRecastLogLevel, osgViewer::Viewer* viewer, osg::ref_ptr<osg::Group> rootNode,
         const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, SceneUtil::UnrefQueue& unrefQueue)
     {
-        mPhysics = std::make_unique<MWPhysics::PhysicsSystem>(mResourceSystem,
+        mPhysics = std::make_unique<MWPhysics::PhysicsSystem>(
+            mResourceSystem,
             [rootNode](JPH::PhysicsSystem& physicsSystem) {
                 return std::make_unique<MWRender::JoltDebugDrawer>(rootNode, &physicsSystem, false);
             },
@@ -1422,7 +1423,8 @@ namespace MWWorld
         mProjectileManager->processHits();
         mDiscardMovements = false;
         mPhysics->moveActors();
-        mPhysics->moveDynamicObjects();
+        mPhysics->moveDynamicObjects(
+            duration, [this](const osg::Vec3f& position) { return mWorldScene->isBelowLevel(position); });
         mPhysics->updateRagdolls();
     }
 
@@ -3187,20 +3189,58 @@ namespace MWWorld
         return mPhysics->getPhysicsDt();
     }
 
-    void World::applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
-        float reach, float attackStrength)
+    void World::applyMeleeHitToDynamicObjects(
+        const osg::Vec3f& origin, const osg::Vec3f& direction, float reach, float attackStrength)
     {
-        mPhysics->applyMeleeHitToDynamicObjects(origin, direction, reach, attackStrength);
+        mPhysics->applyMeleeHitToDynamicObjects(
+            origin, direction, reach, attackStrength, [this](const auto& from, const auto& to, const Ptr& object) {
+                return isObstructed(from, to, object, true);
+            });
+    }
+
+    bool World::isObstructed(const osg::Vec3f& from, const osg::Vec3f& to, const Ptr& object, bool ignoreActors)
+    {
+        // Other items are not in the way
+        std::vector<Ptr> ignoreList{ object };
+        MWPhysics::RayCastingResult result;
+        while (castRenderingRay(result, from, to, true, ignoreActors, false, ignoreList))
+        {
+            const Ptr& hit = result.mHitObject;
+            if (hit.isEmpty() || !hit.getClass().isItem(hit)
+                || std::find(ignoreList.begin(), ignoreList.end(), hit) != ignoreList.end())
+                return true;
+            ignoreList.push_back(hit);
+        }
+        return false;
     }
 
     bool World::grabObject(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance)
     {
+        const auto grabItem = [&] {
+            // Take the item under the crosshair and never one next to it, which could belong to someone else
+            MWPhysics::RayCastingResult seen;
+            castRenderingRay(seen, rayStart, rayStart + rayDir * maxDistance, true, false, false, {});
+            if (!seen.mHitObject.isEmpty() && seen.mHitObject.getClass().isItem(seen.mHitObject))
+                return mPhysics->grabObject(seen.mHitObject, rayStart, seen.mHitPos);
+            // The simple collision shapes make small items easier to grab
+            return mPhysics->grabObject(
+                rayStart, rayDir, maxDistance, [this](const auto& from, const auto& to, const Ptr& object) {
+                    return isObstructed(from, to, object, false);
+                });
+        };
+
         // Try to grab a dynamic object first
-        if (mPhysics->grabObject(rayStart, rayDir, maxDistance))
+        if (grabItem())
+        {
+            MWBase::Environment::get().getMechanicsManager()->itemGrabbed(getPlayerPtr(), mPhysics->getGrabbedObject());
             return true;
+        }
 
         // If no dynamic object found, try to grab a ragdoll
-        return mPhysics->grabRagdoll(rayStart, rayDir, maxDistance);
+        return mPhysics->grabRagdoll(
+            rayStart, rayDir, maxDistance, [this](const auto& from, const auto& to, const Ptr& object) {
+                return isObstructed(from, to, object, true);
+            });
     }
 
     void World::releaseGrabbedObject(const osg::Vec3f& throwVelocity)

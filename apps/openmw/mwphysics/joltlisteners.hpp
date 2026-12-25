@@ -4,12 +4,13 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/convert.hpp>
 
+#include "joltlayers.hpp"
 #include "ptrholder.hpp"
 
 namespace MWPhysics
 {
-    // Note: this is called from a job so whatever you do here needs to be thread safe.
-    // IMPORTANT: UserData may be 0 (cleared) if the object is being destroyed.
+    // This is called from a job, so whatever you do here needs to be thread safe.
+    // UserData may be 0 (cleared) if the object is being destroyed.
     // Always check for null/zero before dereferencing.
     class JoltContactListener : public JPH::ContactListener
     {

@@ -43,8 +43,8 @@ namespace MWPhysics
     class PhysicsTaskScheduler
     {
     public:
-        PhysicsTaskScheduler(float physicsDt, JPH::PhysicsSystem* physicsSystem, DebugDrawer* debugDrawer,
-            JPH::JobSystem* jobSystem);
+        PhysicsTaskScheduler(
+            float physicsDt, JPH::PhysicsSystem* physicsSystem, DebugDrawer* debugDrawer, JPH::JobSystem* jobSystem);
         ~PhysicsTaskScheduler();
 
         /// @brief move actors taking into account desired movements and collisions
@@ -63,7 +63,7 @@ namespace MWPhysics
         void destroyCollisionObject(JPH::Body* collisionObject);
         JPH::Body* createPhysicsBody(JPH::BodyCreationSettings& settings);
 
-        // Batch operations for efficient bulk body management (per Jolt best practices)
+        // Adding many bodies in one batch is faster and gives a better collision tree
         // Call beginBatchAdd() before adding multiple bodies, then endBatchAdd() when done
         void beginBatchAdd();
         void endBatchAdd();

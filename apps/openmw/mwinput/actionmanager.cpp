@@ -2,8 +2,8 @@
 
 #include <MyGUI_InputManager.h>
 
-#include <osg/Quat>
 #include <SDL_keyboard.h>
+#include <osg/Quat>
 
 #include <components/settings/values.hpp>
 
@@ -60,7 +60,8 @@ namespace MWInput
             if (mActivateHoldTime >= sGrabHoldThreshold && !mGrabAttempted)
             {
                 mGrabAttempted = true;
-                tryGrabObject();
+                if (!MWBase::Environment::get().getWindowManager()->isGuiMode() && !tryGrabObject())
+                    activate(); // there is nothing to grab, so the key does what it always did
             }
         }
 
@@ -351,30 +352,27 @@ namespace MWInput
             activate();
     }
 
-    void ActionManager::tryGrabObject()
+    bool ActionManager::tryGrabObject()
     {
         auto world = MWBase::Environment::get().getWorld();
 
         if (!MWBase::Environment::get().getInputManager()->getControlSwitch("playercontrols"))
-            return;
-
-        if (MWBase::Environment::get().getWindowManager()->isGuiMode())
-            return;
+            return false;
 
         // Get the camera position and direction for ray casting
         MWRender::Camera* camera = world->getCamera();
         if (!camera)
-            return;
+            return false;
 
         osg::Vec3f camPos = osg::Vec3f(camera->getPosition());
         // Compute look direction from camera orientation
         osg::Quat orient = camera->getOrient();
-        osg::Vec3f camDir = orient * osg::Vec3f(0, 1, 0);  // Forward is +Y in OpenMW
+        osg::Vec3f camDir = orient * osg::Vec3f(0, 1, 0); // Forward is +Y in OpenMW
 
         // Try to grab an object with a reasonable distance (activation range + some extra)
         float maxGrabDistance = world->getMaxActivationDistance() * 1.5f;
 
-        world->grabObject(camPos, camDir, maxGrabDistance);
+        return world->grabObject(camPos, camDir, maxGrabDistance);
     }
 
     void ActionManager::updateGrabbedObject()
@@ -392,7 +390,7 @@ namespace MWInput
         osg::Vec3f camPos = osg::Vec3f(camera->getPosition());
         // Compute look direction from camera orientation
         osg::Quat orient = camera->getOrient();
-        osg::Vec3f camDir = orient * osg::Vec3f(0, 1, 0);  // Forward is +Y in OpenMW
+        osg::Vec3f camDir = orient * osg::Vec3f(0, 1, 0); // Forward is +Y in OpenMW
 
         // Calculate target position in front of camera at grab distance
         float grabDist = world->getGrabDistance();

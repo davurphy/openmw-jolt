@@ -19,6 +19,7 @@
 
 #include "actor.hpp"
 #include "constants.hpp"
+#include "contactcollectioncallback.hpp"
 #include "dynamicobject.hpp"
 #include "joltfilters.hpp"
 #include "joltlayers.hpp"
@@ -61,58 +62,6 @@ namespace MWPhysics
         // it must be because push() takes the same lock.
         if (object != nullptr)
             object->push(direction, speed);
-    }
-
-    namespace
-    {
-        // Collector that checks if there is anything in the way while switching to inShape
-        class ContactCollectionCallback : public JPH::CollideShapeCollector
-        {
-        public:
-            explicit ContactCollectionCallback(const osg::Vec3f& velocity)
-                : mVelocity(Misc::Convert::toJolt<JPH::Vec3>(velocity))
-            {
-            }
-
-            virtual void AddHit(const JPH::CollideShapeResult& inResult) override
-            {
-                // ignore overlap if we're moving in the same direction as it would push us out (don't change this to
-                // >=, that would break detection when not moving)
-                JPH::Vec3 worldSpaceNormal = -inResult.mPenetrationAxis.Normalized();
-                if (worldSpaceNormal.Dot(mVelocity) > 0.0)
-                    return;
-
-                auto delta = worldSpaceNormal * inResult.mPenetrationDepth;
-                mContactSum += delta;
-                mMaxX = std::max(std::abs(delta.GetX()), mMaxX);
-                mMaxY = std::max(std::abs(delta.GetY()), mMaxY);
-                mMaxZ = std::max(std::abs(delta.GetZ()), mMaxZ);
-                if (-inResult.mPenetrationDepth < mDistance)
-                {
-                    mDistance = -inResult.mPenetrationDepth;
-                    mNormal = worldSpaceNormal;
-                    mDelta = delta;
-                }
-
-                float earlyOut = inResult.GetEarlyOutFraction();
-                if (earlyOut < GetEarlyOutFraction())
-                {
-                    // Update early out fraction to this hit
-                    UpdateEarlyOutFraction(earlyOut);
-                }
-            }
-
-            float mMaxX = 0.0;
-            float mMaxY = 0.0;
-            float mMaxZ = 0.0;
-            JPH::Vec3 mContactSum{ 0.0, 0.0, 0.0 };
-            JPH::Vec3 mNormal{ 0.0, 0.0, 0.0 }; // points towards "me"
-            JPH::Vec3 mDelta{ 0.0, 0.0, 0.0 }; // points towards "me"
-            float mDistance = 0.0; // negative or zero
-
-        protected:
-            JPH::Vec3 mVelocity;
-        };
     }
 
     osg::Vec3f MovementSolver::traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, Actor* actor,

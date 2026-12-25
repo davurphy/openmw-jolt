@@ -23,7 +23,7 @@ namespace MWPhysics
         osg::Vec3f mPlaneNormal;
         osg::Vec3f mHitPoint;
         JPH::ObjectLayer mHitObjectLayer;
-        JPH::BodyID mHitBodyID;  // Safe body reference (instead of raw pointer)
+        JPH::BodyID mHitBodyID; // Safe body reference (instead of raw pointer)
 
         float mFraction;
 

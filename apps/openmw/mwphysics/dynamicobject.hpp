@@ -7,6 +7,7 @@
 #include <osg/Node>
 
 #include <mutex>
+#include <optional>
 
 namespace Resource
 {
@@ -28,6 +29,12 @@ namespace MWPhysics
             DynamicShapeType shapeType = DynamicShapeType::Box);
         ~DynamicObject() override;
 
+        struct Place
+        {
+            osg::Vec3f mPosition;
+            osg::Quat mRotation;
+        };
+
         const Resource::PhysicsShapeInstance* getShapeInstance() const;
 
         void setScale(float scale);
@@ -41,6 +48,18 @@ namespace MWPhysics
         // Move the object from outside the simulation, for example from a script. It stops moving.
         void teleport(const osg::Vec3f& position);
         void setRotation(const osg::Quat& rotation);
+
+        // Remember the current place if the object has been lying still for a while. To be called once per frame.
+        void updateRestPlace(float dt, bool held);
+
+        // The last place where the object lay still, if it did since it was added
+        const std::optional<Place>& getRestPlace() const { return mRestPlace; }
+
+        // The place where the object was when it was added
+        const Place& getStartPlace() const { return mStartPlace; }
+
+        // Move the object to the given place and leave it there until something touches it
+        void putToRest(const Place& place);
 
         // Get the current simulation rotation (from Jolt)
         osg::Quat getSimulationRotation() const;
@@ -64,6 +83,9 @@ namespace MWPhysics
         // Set angular velocity directly
         void setAngularVelocity(const osg::Vec3f& velocity);
 
+        // Slow down the rolling of an object that lies on something. To be called once per physics step.
+        void applyRollingResistance(float dt);
+
         // Check if the object is currently active (moving)
         bool isActive() const;
 
@@ -78,7 +100,7 @@ namespace MWPhysics
         // Get mass
         float getMass() const { return mMass; }
 
-        // Buoyancy support
+        // Let the object float or sink. To be called once per physics step. Does nothing if it is asleep.
         void updateBuoyancy(float waterHeight, float gravity, float dt);
         bool isInWater() const { return mInWater; }
         float getSubmersionDepth() const { return mSubmersionDepth; }
@@ -97,9 +119,14 @@ namespace MWPhysics
         PhysicsTaskScheduler* mTaskScheduler;
         PhysicsSystem* mPhysicsSystem;
 
+        Place mStartPlace;
+        std::optional<Place> mRestPlace;
+        float mStillTime = 0.0f;
+
         // Buoyancy state
+        bool mFloats = true;
         bool mInWater = false;
-        bool mInWaterZone = false;  // Near water, needs buoyancy checks
+        bool mInWaterZone = false; // Under water or close above it, needs buoyancy checks
         float mSubmersionDepth = 0.0f;
     };
 }

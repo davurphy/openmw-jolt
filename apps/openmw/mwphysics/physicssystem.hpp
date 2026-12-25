@@ -200,8 +200,9 @@ namespace MWPhysics
 
         /// Apply new positions to actors
         void moveActors();
-        /// Apply new positions to dynamic objects (from Jolt simulation)
-        void moveDynamicObjects();
+        /// Apply new positions to dynamic objects (from Jolt simulation). Objects that fell out of the world are put
+        /// back.
+        void moveDynamicObjects(float dt, const std::function<bool(const osg::Vec3f&)>& isBelowLevel);
         void debugDraw();
 
         std::vector<MWWorld::Ptr> getCollisions(const MWWorld::ConstPtr& ptr, int collisionGroup,
@@ -310,9 +311,19 @@ namespace MWPhysics
 
         const JPH::BodyInterface& getBodyInterface() const;
 
+        // Tells whether something stands between a point and the surface of an object. Collision shapes are not good
+        // enough for this: many shelves and tables have a simple one that also covers the things that lie in or on
+        // them.
+        using ObstacleCheck
+            = std::function<bool(const osg::Vec3f& from, const osg::Vec3f& to, const MWWorld::Ptr& object)>;
+
+        // Grab a certain object. The point is where it was hit by the ray.
+        bool grabObject(const MWWorld::Ptr& object, const osg::Vec3f& rayStart, const osg::Vec3f& hitPoint);
+
         // Grab/hold functionality for dynamic objects (Oblivion/Skyrim style)
         // Returns true if successfully started grabbing an object
-        bool grabObject(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance);
+        bool grabObject(
+            const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance, const ObstacleCheck& isObstructed);
         // Release the currently held object (with optional throw velocity)
         void releaseGrabbedObject(const osg::Vec3f& throwVelocity = osg::Vec3f());
         // Update the held object's target position (call every frame while holding)
@@ -326,7 +337,8 @@ namespace MWPhysics
 
         // Ragdoll grabbing - grab a specific body part of a ragdoll
         // Returns true if successfully started grabbing a ragdoll body
-        bool grabRagdoll(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance);
+        bool grabRagdoll(
+            const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance, const ObstacleCheck& isObstructed);
         // Release the currently grabbed ragdoll body
         void releaseGrabbedRagdoll(const osg::Vec3f& throwVelocity = osg::Vec3f());
         // Update the grabbed ragdoll body's target position
@@ -338,21 +350,26 @@ namespace MWPhysics
 
         // Apply melee hit impulse to dynamic objects in a cone
         // Used when weapons swing to push nearby objects
-        void applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
-            float reach, float attackStrength);
+        void applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction, float reach,
+            float attackStrength, const ObstacleCheck& isObstructed);
 
-        // Push dynamic objects that actors are colliding with
-        // Called each frame to make actors push items when walking into them
+        // Push the dynamic objects around actors that are jumping, falling or knocked back. Called each frame.
+        // Objects that an actor walks into are pushed by the movement solver.
         void pushDynamicObjectsFromActors();
 
-        // Ragdoll physics for dead actors
+        // Give a small push to the objects that arrows and spells flew through
+        void nudgeObjectsPassedByProjectiles();
+
+        // The point where a line from the outside to the middle of a body meets its surface
+        osg::Vec3f getSurfacePoint(const osg::Vec3f& from, const osg::Vec3f& middle, const JPH::BodyID& body) const;
+
         // Activates ragdoll physics for a dead actor, replacing their kinematic body
         // @param ptr The dead actor
         // @param skeleton The actor's skeleton for bone mapping
         // @param hitImpulse Optional impulse from the killing blow
         // @return false if ragdolls are disabled or the skeleton is not suitable; nothing has changed then
-        bool activateRagdoll(const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton,
-            const osg::Vec3f& hitImpulse = osg::Vec3f());
+        bool activateRagdoll(
+            const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton, const osg::Vec3f& hitImpulse = osg::Vec3f());
 
         // Remove a ragdoll when the actor is removed from the world
         void removeRagdoll(const MWWorld::ConstPtr& ptr);
@@ -438,12 +455,12 @@ namespace MWPhysics
 
         // Grab/hold state for dynamic objects
         DynamicObject* mGrabbedObject = nullptr;
-        float mGrabDistance = 150.0f;  // Distance from camera to hold object
+        float mGrabDistance = 150.0f; // Distance from camera to hold object
         osg::Vec3f mGrabTargetPosition;
 
         // Grab/hold state for ragdolls
         RagdollWrapper* mGrabbedRagdoll = nullptr;
-        int mGrabbedRagdollBodyIndex = -1;  // Which body part is being grabbed
+        int mGrabbedRagdollBodyIndex = -1; // Which body part is being grabbed
 
         // Batch removal queues
         std::vector<const MWWorld::LiveCellRefBase*> mPendingObjectRemovals;
@@ -455,7 +472,7 @@ namespace MWPhysics
         // Ragdoll storage for dead actors
         using RagdollMap = std::unordered_map<const MWWorld::LiveCellRefBase*, std::shared_ptr<RagdollWrapper>>;
         RagdollMap mRagdolls;
-        static constexpr int sMaxActiveRagdolls = 20;  // Performance limit
+        static constexpr int sMaxActiveRagdolls = 20; // Performance limit
     };
 }
 

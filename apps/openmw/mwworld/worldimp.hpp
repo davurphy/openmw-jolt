@@ -176,6 +176,10 @@ namespace MWWorld
 
         void ensureNeededRecords();
 
+        /// Is a wall, furniture or something else that is visible between the two points? The object itself, other
+        /// items and the player do not count.
+        bool isObstructed(const osg::Vec3f& from, const osg::Vec3f& to, const Ptr& object, bool ignoreActors);
+
         void fillGlobalVariables();
 
         void loadContentFiles(const Files::Collections& fileCollections, const std::vector<std::string>& content,
@@ -598,8 +602,8 @@ namespace MWWorld
 
         float getPhysicsFrameRateDt() const override;
 
-        void applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
-            float reach, float attackStrength) override;
+        void applyMeleeHitToDynamicObjects(
+            const osg::Vec3f& origin, const osg::Vec3f& direction, float reach, float attackStrength) override;
 
         // Oblivion/Skyrim style object grabbing
         bool grabObject(const osg::Vec3f& rayStart, const osg::Vec3f& rayDir, float maxDistance) override;

@@ -40,8 +40,8 @@ namespace DetourNavigator
         std::shared_ptr<const Resource::PhysicsShapeInstance> mShapeInstance;
         ObjectTransform mTransform;
 
-        ObjectShapes(
-            const std::shared_ptr<const Resource::PhysicsShapeInstance>& shapeInstance, const ObjectTransform& transform)
+        ObjectShapes(const std::shared_ptr<const Resource::PhysicsShapeInstance>& shapeInstance,
+            const ObjectTransform& transform)
             : mShapeInstance(shapeInstance)
             , mTransform(transform)
         {

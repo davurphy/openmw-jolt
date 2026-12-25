@@ -1,5 +1,9 @@
 # Ragdoll Integration Analysis for OpenMW
 
+> **Status:** this was written for the first version of the ragdolls, before `RagdollSkeletonMapper` was added. Parts 1 to 3 are
+> background. Parts 4 to 6 were corrected in December 2026. [JOLT_PHYSICS_IMPLEMENTATION.md](JOLT_PHYSICS_IMPLEMENTATION.md)
+> has the overview and the known faults.
+
 ## Executive Summary
 
 This document provides a comprehensive analysis of how to properly integrate Jolt Physics ragdoll into OpenMW's animation system. It covers the ideal approach, audits the three relevant systems (OpenMW animation, Jolt ragdoll API, current implementation), and provides a reference for debugging.
@@ -57,9 +61,11 @@ JPH::Vec3 shapeOffset(0, 0, boneLength * 0.5f);  // In bone-local space
 shape = new JPH::RotatedTranslatedShape(shapeOffset, rotation, baseShape);
 ```
 
-#### Principle 3: Center of Mass at Joint
+#### Principle 3: Constraint Positions Relative to the Center of Mass
 
-For constraints to work correctly, the center of mass must be at the body origin (joint position):
+`EConstraintSpace::LocalToBodyCOM` expects positions relative to the center of mass. Jolt's own advice is to subtract
+`Shape::GetCenterOfMass()` from positions that are relative to the body origin. The current code moves the center of mass to the
+body origin (joint position) instead:
 
 ```cpp
 // After creating the offset shape, shift COM back to origin
@@ -69,7 +75,8 @@ if (comOffset.LengthSq() > 0.0001f) {
 }
 ```
 
-This is critical because `EConstraintSpace::LocalToBodyCOM` expects the COM at the body origin.
+That makes both the same, but it is not required and has a drawback: gravity cannot turn a limb around its own joint, so the
+ragdoll settles stiffly.
 
 #### Principle 4: Constraint Axes in Body-Local Space
 
@@ -296,7 +303,7 @@ These can be converted between each other via `CalculateJointMatrices()` and `Ca
 
 **LocalToBodyCOM** (recommended for ragdoll):
 - Positions and axes expressed in each body's local frame relative to center of mass
-- COM should be at body origin (use `OffsetCenterOfMassShape`)
+- Subtract `Shape::GetCenterOfMass()` from positions that are relative to the body origin
 
 **WorldSpace** (alternative):
 - Positions and axes in world coordinates
@@ -305,7 +312,7 @@ These can be converted between each other via `CalculateJointMatrices()` and `Ca
 ### 3.5 Key Jolt Design Principles
 
 1. **Body origin = Joint**: The body's position/rotation represents the joint, shape is offset
-2. **COM at origin**: Use `OffsetCenterOfMassShape` to shift COM to body origin
+2. **COM**: Wherever the shape has it. `OffsetCenterOfMassShape` can move it, which ragdolls do not need
 3. **Stability tools**: `Stabilize()` adjusts mass ratios, `DisableParentChildCollisions()` prevents self-collision
 4. **Multiple drive modes**: Kinematic, motor-driven, or pure dynamic simulation
 
@@ -319,11 +326,11 @@ These can be converted between each other via `CalculateJointMatrices()` and `Ca
 |------|---------|
 | `ragdollwrapper.hpp/cpp` | Main wrapper using Jolt's `JPH::Ragdoll` |
 | `ragdollbuilder.hpp/cpp` | Builds `RagdollSettings` from OSG skeleton |
-| `ragdoll.hpp/cpp` | Legacy implementation (unused) |
+| `skeletonmapper.hpp/cpp` | Moves the bones of the model to where the ragdoll is |
 
 ### 4.2 RagdollSettingsBuilder
 
-**Location:** [apps/openmw/mwphysics/ragdollbuilder.cpp](apps/openmw/mwphysics/ragdollbuilder.cpp)
+**Location:** [apps/openmw/mwphysics/ragdollbuilder.cpp](../apps/openmw/mwphysics/ragdollbuilder.cpp)
 
 **Responsibilities:**
 - Traverse OSG skeleton and identify physics bones
@@ -331,20 +338,19 @@ These can be converted between each other via `CalculateJointMatrices()` and `Ca
 - Estimate bone sizes from parent-child distances
 - Configure constraints with joint limits
 - Normalize masses to total body weight
-- Return bone mappings connecting Jolt indices to OSG nodes
 
 **Key Data Structures:**
 
 ```cpp
-struct BoneMapping {
-    int joltJointIndex;              // Index in Jolt skeleton
+struct BoneData {
     osg::MatrixTransform* osgNode;   // OSG bone node
-    osg::Vec3f shapeOffset;          // Offset from joint to shape center
-    std::string boneName;
+    std::string name;
     std::string physicsParentName;   // May differ from OSG parent
-    osg::Vec3f boneDirection;        // Direction bone points (normalized)
-    osg::Quat bodyRotation;          // Physics body rotation
-    osg::Quat originalBoneWorldRot;  // Original OSG bone rotation
+    int joltJointIndex;              // Index in Jolt skeleton
+    osg::Vec3f worldPosition;
+    osg::Quat worldRotation;         // Also the rotation of the body
+    osg::Vec3f boneDirection;        // Direction to the child bone (normalized, world space)
+    float boneLength;
 };
 ```
 
@@ -353,21 +359,22 @@ The builder uses an explicit physics hierarchy (`sPhysicsHierarchy` map) that de
 
 ### 4.3 RagdollWrapper
 
-**Location:** [apps/openmw/mwphysics/ragdollwrapper.cpp](apps/openmw/mwphysics/ragdollwrapper.cpp)
+**Location:** [apps/openmw/mwphysics/ragdollwrapper.cpp](../apps/openmw/mwphysics/ragdollwrapper.cpp)
 
 **Responsibilities:**
 - Create and own `JPH::Ragdoll` instance
-- Sync physics transforms back to OSG bones each frame
+- Sync physics transforms back to OSG bones each frame through `RagdollSkeletonMapper`
 - Handle impulse application
 - Provide query interface (position, body IDs, at-rest status)
 
 **Transform Sync Process (`updateBoneTransforms`):**
 
-1. **Pass 1**: Collect all body world transforms from Jolt
-2. **Pass 2**: For each bone:
-   - Find OSG parent's world transform (from physics if also ragdoll bone, else from OSG)
-   - Compute local transform relative to parent
-   - Apply using `NifOsg::MatrixTransform::setRotation()`/`setTranslation()`
+1. Get the pose of the ragdoll from Jolt
+2. Map it to all bones of the model with `JPH::SkeletonMapper`
+3. Move Bip01 so that the pelvis is where its body is
+4. Compute the transform of each bone relative to its parent and apply it with `NifOsg::MatrixTransform::setRotation()`/`setTranslation()`
+
+The size of the actor is not taken into account, so bodies are drawn wrongly if it is not 1. This is a known fault.
 
 ### 4.4 Shape Creation
 
@@ -379,7 +386,8 @@ The builder uses an explicit physics hierarchy (`sPhysicsHierarchy` map) that de
 **Shape offset calculation:**
 - Shapes are offset from joint origin toward child bone
 - Uses `RotatedTranslatedShape` for positioning
-- Uses `OffsetCenterOfMassShape` to move COM to joint
+- Uses `OffsetCenterOfMassShape` to move COM to joint (see principle 3)
+- The shapes of the head, hands and feet have no child bone and point straight up, which is a known fault
 
 **Size estimation:**
 - Length: Distance from bone to first child bone
@@ -411,12 +419,15 @@ The builder uses an explicit physics hierarchy (`sPhysicsHierarchy` map) that de
 | Hip | ~40° | ±14° |
 | Knee | ~9° | 0° to 115° |
 
+The limits of the elbow and knee are a known fault. The twist is around the length of the limb, so they spin and hardly bend.
+They should be hinges.
+
 ### 4.6 Physics System Integration
 
 **Activation:** `PhysicsSystem::activateRagdoll()` called when actor dies
-- Disables actor's kinematic collision body
+- Removes a ragdoll if there are 20 already, one that is at rest if possible
 - Creates `RagdollWrapper`
-- Enforces maximum ragdoll limit (removes oldest at-rest)
+- Disables actor's kinematic collision body
 
 **Updates:** `PhysicsSystem::updateRagdolls()` called each frame after physics step
 - Calls `updateBoneTransforms()` on all active ragdolls
@@ -432,13 +443,13 @@ The builder uses an explicit physics hierarchy (`sPhysicsHierarchy` map) that de
 | Body rotation source | Native bone rotation | Native bone rotation (`worldMatrix.getRotate()`) |
 | Body position | At joint origin | At joint origin |
 | Shape offset | In native bone-local space | In calculated local space (`localBoneDir`) |
-| COM location | At body origin | At body origin (`OffsetCenterOfMassShape`) |
+| COM location | In the middle of the shape | At body origin (`OffsetCenterOfMassShape`) |
 | Constraint space | `LocalToBodyCOM` | `LocalToBodyCOM` |
-| Constraint positions | Child at origin, parent offset | Child at origin, parent offset |
+| Constraint positions | At the joint, relative to the COM | Child at origin, parent offset |
 | Constraint axes | In native local frames | Transformed to local frames |
 | Transform sync method | `NifOsg::setRotation()`/`setTranslation()` | `NifOsg::setRotation()`/`setTranslation()` |
-| Parent resolution | Physics transform if ragdoll, else OSG | Physics transform if ragdoll, else OSG |
-| Processing order | Root to leaf | Fixed order (processingOrder array) |
+| Parent resolution | Physics transform if ragdoll, else OSG | From the mapped pose; Bip01 calculated from the pelvis |
+| Processing order | Root to leaf | Fixed order (`sProcessingOrder`) |
 | Jolt ragdoll class | Use built-in `JPH::Ragdoll` | Uses built-in `JPH::Ragdoll` |
 | Stability features | `Stabilize()`, collision filtering | `Stabilize()`, `DisableParentChildCollisions()` |
 
@@ -477,6 +488,8 @@ float dot = twistAxis.dot(planeAxis);
 ```
 
 ### 6.2 Visualization Suggestions
+
+The console command `tcb` draws the shapes, the joints and their limits. When looking for a fault, these help:
 
 1. **Draw constraint anchors**: Spheres at both anchor positions in world space
 2. **Draw constraint axes**: Lines showing twist (red) and plane (green) axes
@@ -542,6 +555,7 @@ bip01 r foot
 |------|---------|
 | `apps/openmw/mwphysics/ragdollwrapper.cpp` | Runtime ragdoll management |
 | `apps/openmw/mwphysics/ragdollbuilder.cpp` | Ragdoll construction from skeleton |
+| `apps/openmw/mwphysics/skeletonmapper.cpp` | Pose of the model from the ragdoll |
 | `apps/openmw/mwphysics/physicssystem.cpp` | Ragdoll lifecycle integration |
 | `components/nifosg/matrixtransform.cpp` | NIF-aware transform node |
 | `components/sceneutil/skeleton.cpp` | Bone hierarchy and matrix updates |

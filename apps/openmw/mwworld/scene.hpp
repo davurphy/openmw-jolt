@@ -106,6 +106,7 @@ namespace MWWorld
         bool mPreloadFastTravel;
         float mPredictionTime;
         float mLowestPoint;
+        bool mResettingPlayer = false;
 
         int mHalfGridSize = Constants::CellGridRadius;
 
@@ -152,6 +153,9 @@ namespace MWWorld
         void reloadTerrain();
 
         void playerMoved(const osg::Vec3f& pos);
+
+        /// Is this position so far below the current level that something there has fallen out of the world?
+        bool isBelowLevel(const osg::Vec3f& pos) const;
 
         void changePlayerCell(CellStore& newCell, const ESM::Position& position, bool adjustPlayerPos);
 

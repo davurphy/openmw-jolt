@@ -13,7 +13,7 @@ The features are set in the `[Physics]` section of `settings.cfg`:
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `enable dynamic objects` | `true` | Ingredients and miscellaneous items fall, roll and can be pushed. Hold the activate key to grab one, tap it to pick the item up. |
-| `enable buoyancy` | `true` | These items float in water. |
+| `enable buoyancy` | `true` | Of these items, those that are light for their size float in water and heavy ones sink. |
 | `enable ragdoll` | `false` | Actors collapse when they die instead of playing an animation. Works best for human-like bodies. |
 
 Building works as for [OpenMW](https://wiki.openmw.org/index.php?title=Development_Environment_Setup), without Bullet; CMake downloads Jolt. So far it has only been built and tested on Ubuntu 24.04.

@@ -2,9 +2,10 @@
 
 ## Current Architecture (Post-Refactor)
 
-The ragdoll system now uses Jolt's `SkeletonMapper` for proper synchronization between
-the physics skeleton and the animation skeleton. This solves the previous rotation
-mismatch issues where the visual mesh would be rotated relative to the physics bodies.
+The ragdoll system uses Jolt's `SkeletonMapper` for the synchronization between
+the physics skeleton and the animation skeleton. The mapper gives the place of each bone.
+The parent of the pelvis (Bip01) and the transforms of all bones relative to their
+parents are calculated by `RagdollSkeletonMapper` itself.
 
 ### Key Components
 
@@ -18,7 +19,8 @@ mismatch issues where the visual mesh would be rotated relative to the physics b
    - Wraps Jolt's `SkeletonMapper` for physics-to-animation mapping
    - Builds a mirror animation skeleton from OSG
    - Computes neutral poses at ragdoll creation (bind poses)
-   - Uses proper delta-based transforms instead of absolute rotations
+   - Moves Bip01 and converts the result to local transforms by hand
+   - Does not handle the size of the actor yet
    - Handles unmapped joints through interpolation
    - Locks translations to prevent mesh stretching
 
@@ -43,7 +45,12 @@ The new approach:
 
 ## Short-term Improvements
 
-- [ ] Add debug visualization for physics bodies and constraints
+- [x] Add debug visualization for physics bodies and constraints (console command `tcb`)
+- [ ] Use hinges for knees and elbows. Now they twist up to 115 degrees and bend about 9
+- [ ] Handle the size of the actor. Now bodies are drawn wrongly if it is not 1
+- [ ] Give the constraints positions relative to the centre of mass, so that it does not have to be at the joint
+- [ ] Give the head, hands and feet shapes the right direction. Now they point straight up
+- [ ] Keep the place of the corpse when the game is saved
 - [ ] Tune joint limits per bone type (profile actual character motion range)
 - [ ] Review mass distribution ratios
 - [ ] Test with creature skeletons (non-humanoid)
@@ -53,8 +60,8 @@ The new approach:
 
 - [ ] **Data-driven config**: Move ragdoll parameters (mass, limits, shape types) to
       external YAML/JSON files for moddability
-- [ ] **Simplified physics skeleton**: Consider fewer physics bones (skip fingers,
-      merge spine segments) with mapping back to full skeleton
+- [ ] **Simplified physics skeleton**: Consider fewer physics bones (merge
+      spine segments) with mapping back to full skeleton
 - [ ] **Partial ragdoll**: Per-bone blend weights (e.g., ragdoll arms while legs animate)
 - [ ] **Get-up animations**: Detect when ragdoll comes to rest, blend to get-up animation
 
@@ -93,9 +100,9 @@ bip01 pelvis (root)
 ## Technical Notes
 
 ### Coordinate Systems
-- **NIF files**: Row-major matrices, Y-forward, Z-up
-- **OSG**: Column-major matrices, Y-forward, Z-up
-- **Jolt**: Column-major, Y-up by default (but we use Z-up configuration)
+- All positions are in game units with Z up, also in Jolt. Gravity is set to point down Z
+- Jolt's own shapes for capsules and cylinders are along Y and have to be rotated
+- `osg::Matrix` and `JPH::Mat44` differ in layout. Convert the rotation and translation, not the elements
 
 ### Quaternion Conventions
 - OSG: `osg::Quat(x, y, z, w)`

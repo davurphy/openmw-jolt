@@ -39,14 +39,15 @@ namespace MWPhysics
     {
         osg::ref_ptr<osg::MatrixTransform> node;
         std::string name;
-        int osgParentIndex = -1;        // Index in the OsgBoneInfo vector
-        int joltMappedIndex = -1;       // Corresponding Jolt skeleton joint index (-1 if unmapped)
-        JPH::Mat44 bindPoseModelSpace;  // Bind pose in model space (skeleton root space)
-        JPH::Mat44 bindPoseLocal;       // Bind pose in local space (relative to parent)
+        int osgParentIndex = -1; // Index in the OsgBoneInfo vector
+        int joltMappedIndex = -1; // Corresponding Jolt skeleton joint index (-1 if unmapped)
+        JPH::Mat44 bindPoseModelSpace; // Bind pose in model space (skeleton root space)
+        JPH::Mat44 bindPoseLocal; // Bind pose in local space (relative to parent)
     };
 
     /// Manages the mapping between OSG animation skeleton and Jolt ragdoll skeleton.
-    /// Uses Jolt's SkeletonMapper for proper interpolation of unmapped joints.
+    /// Jolt's SkeletonMapper calculates where the bones are, including those that have no body of their own. The
+    /// parent of the ragdoll's root and the local transforms of all bones are calculated here.
     class RagdollSkeletonMapper
     {
     public:
@@ -60,13 +61,8 @@ namespace MWPhysics
         /// @param physicsSystem The Jolt physics system (for body interface access)
         /// @param skeletonRootTransform World transform of the skeleton root
         /// @return true if initialization succeeded
-        bool initialize(
-            SceneUtil::Skeleton* osgSkeleton,
-            const JPH::Skeleton* joltSkeleton,
-            JPH::Ragdoll* ragdoll,
-            JPH::PhysicsSystem* physicsSystem,
-            const osg::Matrix& skeletonRootTransform
-        );
+        bool initialize(SceneUtil::Skeleton* osgSkeleton, const JPH::Skeleton* joltSkeleton, JPH::Ragdoll* ragdoll,
+            JPH::PhysicsSystem* physicsSystem, const osg::Matrix& skeletonRootTransform);
 
         /// Map ragdoll physics poses back to OSG skeleton transforms.
         /// Call this each frame to update the visual mesh.
@@ -98,9 +94,6 @@ namespace MWPhysics
         /// Compute neutral poses for both skeletons
         void computeNeutralPoses();
 
-        /// Log comparison of neutral poses for debugging
-        void logNeutralPoseComparison();
-
         /// Apply a model-space transform to an OSG bone
         void applyModelSpaceTransform(size_t boneIndex, const JPH::Mat44& modelSpaceTransform);
 
@@ -112,12 +105,12 @@ namespace MWPhysics
 
         // Jolt animation skeleton (mirrors OSG structure for SkeletonMapper)
         JPH::Ref<JPH::Skeleton> mAnimationSkeleton;
-        std::vector<JPH::Mat44> mAnimationNeutralPose;  // Model space
-        std::vector<JPH::Mat44> mAnimationLocalPose;    // Local space
+        std::vector<JPH::Mat44> mAnimationNeutralPose; // Model space
+        std::vector<JPH::Mat44> mAnimationLocalPose; // Local space
 
         // Jolt ragdoll skeleton (low-detail physics skeleton)
         const JPH::Skeleton* mRagdollSkeleton = nullptr;
-        std::vector<JPH::Mat44> mRagdollNeutralPose;  // Model space
+        std::vector<JPH::Mat44> mRagdollNeutralPose; // Model space
         JPH::Ragdoll* mRagdoll = nullptr;
         JPH::PhysicsSystem* mPhysicsSystem = nullptr;
 
@@ -130,22 +123,22 @@ namespace MWPhysics
         mutable std::vector<JPH::Mat44> mAnimationLocalBuffer;
 
         bool mIsValid = false;
+        bool mReportedInvalidPose = false; // so that a broken ragdoll does not fill the log
 
         // Root bone tracking
         size_t mRootOsgBoneIndex = 0;
         int mRootRagdollJointIndex = 0;
-        osg::Vec3f mInitialRootOffset;  // World position of ragdoll root at initialization
 
         // Bip01 (non-physics root parent) bind pose info - stored to avoid feedback loops
-        osg::Matrix mBip01BindPoseLocal;     // Bip01's original local matrix
-        osg::Vec3f mPelvisBindPoseLocalPos;  // Pelvis's original local position relative to Bip01
-        int mBip01OsgIndex = -1;             // OSG index of Bip01 node
+        osg::Matrix mBip01BindPoseLocal; // Bip01's original local matrix
+        osg::Vec3f mPelvisBindPoseLocalPos; // Pelvis's original local position relative to Bip01
+        int mBip01OsgIndex = -1; // OSG index of Bip01 node
 
         // Index mappings between OSG bone order and Jolt animation skeleton order
-        std::vector<int> mOsgToAnimIndex;       // OSG bone index -> Jolt animation joint index
-        std::unordered_map<int, size_t> mAnimToOsgIndex;  // Jolt animation joint index -> OSG bone index
+        std::vector<int> mOsgToAnimIndex; // OSG bone index -> Jolt animation joint index
+        std::unordered_map<int, size_t> mAnimToOsgIndex; // Jolt animation joint index -> OSG bone index
     };
 
-}  // namespace MWPhysics
+} // namespace MWPhysics
 
-#endif  // OPENMW_MWPHYSICS_SKELETONMAPPER_H
+#endif // OPENMW_MWPHYSICS_SKELETONMAPPER_H

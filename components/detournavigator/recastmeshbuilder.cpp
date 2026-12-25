@@ -348,9 +348,6 @@ namespace DetourNavigator
                 transformed[0] = joltTransformMult(vertices[0], transform);
                 transformed[1] = joltTransformMult(vertices[1], transform);
                 transformed[2] = joltTransformMult(vertices[2], transform);
-                // transformed[0] = vertices[0];
-                // transformed[1] = vertices[1];
-                // transformed[2] = vertices[2];
 
                 // Keep world-space tile culling here: Jolt triangle walking uses shape-local query bounds.
                 if (TestTriangleAgainstAabb2(transformed.data(), boundsMin, boundsMax))
@@ -358,8 +355,6 @@ namespace DetourNavigator
             }
         };
         walkShapeTriangles(shape, bounds, walkerFunc);
-        // walkShapeTriangles(shape, bounds, walkerFunc, Misc::Convert::toJolt<JPH::Vec3>(transform.getTrans()),
-        //   Misc::Convert::toJolt(transform.getRotate()), Misc::Convert::toJolt<JPH::Vec3>(transform.getScale()));
     }
 
     void RecastMeshBuilder::addObject(

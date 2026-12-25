@@ -97,7 +97,8 @@ namespace
     {
         TileCachedRecastMeshManager manager(mSettings);
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform
+            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
         const TilesPositionsRange range{
             .mBegin = TilePosition(-1, -1),
@@ -221,7 +222,8 @@ namespace
         manager.setWorldspace(mWorldspace, nullptr);
 
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform
+            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
 
         manager.addObject(ObjectId(&boxShape), shape, transform, AreaType::AreaType_ground, nullptr);
@@ -244,7 +246,8 @@ namespace
         manager.setWorldspace(mWorldspace, nullptr);
 
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform
+            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
 
         manager.addObject(ObjectId(&boxShape), shape, transform, AreaType::AreaType_ground, nullptr);
@@ -321,7 +324,8 @@ namespace
     {
         TileCachedRecastMeshManager manager(mSettings);
         const JPH::BoxShape boxShape(JPH::Vec3(20, 20, 100));
-        const osg::Matrixd transform = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
+        const osg::Matrixd transform
+            = osg::Matrixd::translate(osg::Vec3f(getTileSize(mSettings) / mSettings.mRecastScaleFactor, 0, 0));
         const CollisionShape shape(mInstance, boxShape, mObjectTransform);
         manager.addObject(ObjectId(&boxShape), shape, transform, AreaType::AreaType_ground, nullptr);
         const auto beforeUpdateRevision = manager.getRevision();

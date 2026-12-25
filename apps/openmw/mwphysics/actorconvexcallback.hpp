@@ -132,7 +132,7 @@ namespace MWPhysics
         float mClosestHitFraction;
         const float mMinCollisionDot;
         const JPH::BodyID mMe;
-        JPH::BodyID mHitBodyID;  // Safe body reference (instead of raw pointer)
+        JPH::BodyID mHitBodyID; // Safe body reference (instead of raw pointer)
 
         JPH::ObjectLayer mHitCollisionLayer;
         osg::Vec3f mHitPointWorld;

@@ -130,6 +130,9 @@ namespace MWMechanics
         /// @param container The container the item is in; may be empty for an item in the world
         void itemTaken(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item, const MWWorld::Ptr& container, int count,
             bool alarm = true) override;
+        /// Utility to check if carrying this item around is illegal and calling commitCrime if so. The item stays in
+        /// the world, so it does not count as stolen yet.
+        void itemGrabbed(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item) override;
         /// Utility to check if unlocking this object is illegal and calling commitCrime if so
         void unlockAttempted(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item) override;
         /// Attempt sleeping in a bed. If this is illegal, call commitCrime.

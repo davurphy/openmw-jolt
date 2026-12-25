@@ -51,8 +51,8 @@ namespace MWClass
         insertObjectPhysics(ptr, model, rotation, physics);
     }
 
-    void Ingredient::insertObjectPhysics(const MWWorld::Ptr& ptr, const std::string& model,
-        const osg::Quat& rotation, MWPhysics::PhysicsSystem& physics) const
+    void Ingredient::insertObjectPhysics(const MWWorld::Ptr& ptr, const std::string& model, const osg::Quat& rotation,
+        MWPhysics::PhysicsSystem& physics) const
     {
         // Without dynamic objects items have no collision at all
         if (model.empty() || !Settings::physics().mEnableDynamicObjects)

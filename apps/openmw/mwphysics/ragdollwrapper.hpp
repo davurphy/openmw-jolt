@@ -4,8 +4,8 @@
 #include "ragdollbuilder.hpp"
 #include "skeletonmapper.hpp"
 
-#include <osg/Vec3f>
 #include <osg/Quat>
+#include <osg/Vec3f>
 #include <osg/ref_ptr>
 
 #include <Jolt/Jolt.h>
@@ -17,8 +17,8 @@
 #include "../mwworld/ptr.hpp"
 
 #include <memory>
-#include <vector>
 #include <string>
+#include <vector>
 
 namespace JPH
 {
@@ -36,10 +36,8 @@ namespace MWPhysics
     /// transforms between the low-detail physics skeleton and the high-detail
     /// animation skeleton.
     ///
-    /// The skeleton mapping approach solves the rotation mismatch issue by:
-    /// 1. Building a proper neutral pose at ragdoll creation
-    /// 2. Using Jolt's SkeletonMapper to interpolate unmapped joints
-    /// 3. Computing delta rotations from bind pose rather than absolute rotations
+    /// The mapper takes a neutral pose of both skeletons when the ragdoll is created. Every frame it works out from the
+    /// bodies where all bones are, and gives each bone its transform relative to its parent.
     class RagdollWrapper
     {
     public:
@@ -51,15 +49,8 @@ namespace MWPhysics
         /// @param scale Actor scale factor
         /// @param joltSystem Jolt physics system
         /// @param scheduler Physics task scheduler for body interface access
-        RagdollWrapper(
-            const MWWorld::Ptr& ptr,
-            SceneUtil::Skeleton* skeleton,
-            const osg::Vec3f& position,
-            const osg::Quat& rotation,
-            float scale,
-            JPH::PhysicsSystem* joltSystem,
-            PhysicsTaskScheduler* scheduler
-        );
+        RagdollWrapper(const MWWorld::Ptr& ptr, SceneUtil::Skeleton* skeleton, const osg::Vec3f& position,
+            const osg::Quat& rotation, float scale, JPH::PhysicsSystem* joltSystem, PhysicsTaskScheduler* scheduler);
 
         ~RagdollWrapper();
 
@@ -139,7 +130,7 @@ namespace MWPhysics
         PhysicsTaskScheduler* mScheduler;
 
         JPH::Ref<JPH::RagdollSettings> mSettings;
-        JPH::Ragdoll* mRagdoll;  // Owned by us, must call RemoveFromPhysicsSystem
+        JPH::Ragdoll* mRagdoll; // Owned by us, must call RemoveFromPhysicsSystem
 
         /// Skeleton mapper for proper physics-to-animation sync
         RagdollSkeletonMapper mMapper;

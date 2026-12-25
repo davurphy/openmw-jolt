@@ -150,6 +150,9 @@ namespace MWBase
         virtual void itemTaken(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item, const MWWorld::Ptr& container,
             int count, bool alarm = true)
             = 0;
+        /// Utility to check if carrying this item around is illegal and calling commitCrime if so. The item stays in
+        /// the world, so it does not count as stolen yet.
+        virtual void itemGrabbed(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item) = 0;
         /// Utility to check if unlocking this object is illegal and calling commitCrime if so
         virtual void unlockAttempted(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item) = 0;
         /// Attempt sleeping in a bed. If this is illegal, call commitCrime.

@@ -30,8 +30,8 @@ namespace
             data.mNumTriangles > 0 ? static_cast<std::size_t>(data.mNumTriangles) : std::size_t{ 0 });
     }
 
-    void bsVertDataToJPHMeshShape(
-        JPH::MeshShapeSettings& mesh, const std::vector<Nif::BSVertexData>& data, bool fullPrecision, std::size_t numIndices)
+    void bsVertDataToJPHMeshShape(JPH::MeshShapeSettings& mesh, const std::vector<Nif::BSVertexData>& data,
+        bool fullPrecision, std::size_t numIndices)
     {
         // FIXME: copying vertices/indices individually is unreasonable
         mesh.mTriangleVertices.reserve(data.size());
@@ -392,7 +392,6 @@ namespace Nif
         for (const auto strips : stripsLists)
             stripsToJPHMeshShape(*mesh, *strips);
 
-        // JPH::MeshShape* meshShape = static_cast<JPH::MeshShape*>(createdRef.Get().GetPtr());
         std::unique_ptr<JPH::MeshShapeSettings> ptr(mesh);
         return ptr;
     }

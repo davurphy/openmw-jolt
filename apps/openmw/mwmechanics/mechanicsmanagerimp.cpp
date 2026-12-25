@@ -1134,6 +1134,18 @@ namespace MWMechanics
         }
     }
 
+    void MechanicsManager::itemGrabbed(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item)
+    {
+        MWWorld::Ptr victim;
+        if (ptr != getPlayer() || isAllowedToUse(ptr, item, victim))
+            return;
+
+        int value = item.getCellRef().getCount();
+        if (!item.getClass().isGold(item))
+            value *= item.getClass().getValue(item);
+        commitCrime(ptr, victim, OT_Theft, item.getCellRef().getFaction(), value);
+    }
+
     bool MechanicsManager::commitCrime(const MWWorld::Ptr& player, const MWWorld::Ptr& victim, OffenseType type,
         const ESM::RefId& factionId, int arg, bool victimAware)
     {

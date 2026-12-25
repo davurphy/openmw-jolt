@@ -1,17 +1,19 @@
 #include "dynamicobject.hpp"
 #include "collisionshapeconfig.hpp"
+#include "joltlayers.hpp"
 #include "mtphysics.hpp"
 #include "physicssystem.hpp"
-#include "joltlayers.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/physicshelpers/collisionobject.hpp>
 #include <components/resource/physicsshape.hpp>
 
-// IMPORTANT: Jolt/Jolt.h must be included first before any other Jolt headers
+// Jolt/Jolt.h must be included before any other Jolt header
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -63,7 +65,8 @@ namespace MWPhysics
                 // Capsule half-height is the cylinder part only, not including the caps
                 float cylinderHalfHeight = std::max(halfHeight - radius, 0.01f);
                 JPH::CapsuleShape* capsule = new JPH::CapsuleShape(cylinderHalfHeight, radius);
-                // Jolt creates capsules along Y-axis by default, rotate 90 degrees around X to align with Z (vertical in OpenMW)
+                // Jolt creates capsules along Y-axis by default, rotate 90 degrees around X to align with Z (vertical
+                // in OpenMW)
                 JPH::Quat shapeRotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::DegreesToRadians(90.0f));
                 return new JPH::RotatedTranslatedShape(center, shapeRotation, capsule);
             }
@@ -73,7 +76,8 @@ namespace MWPhysics
                 float radius = (halfExtents.GetX() + halfExtents.GetY()) * 0.5f;
                 float halfHeight = halfExtents.GetZ();
                 JPH::CylinderShape* cylinder = new JPH::CylinderShape(halfHeight, radius, convexRadius);
-                // Jolt creates cylinders along Y-axis by default, rotate 90 degrees around X to align with Z (vertical in OpenMW)
+                // Jolt creates cylinders along Y-axis by default, rotate 90 degrees around X to align with Z (vertical
+                // in OpenMW)
                 JPH::Quat shapeRotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::DegreesToRadians(90.0f));
                 return new JPH::RotatedTranslatedShape(center, shapeRotation, cylinder);
             }
@@ -95,6 +99,15 @@ namespace MWPhysics
         return new JPH::RotatedTranslatedShape(center, JPH::Quat::sIdentity(), result.Get());
     }
 
+    // Does the object float? The volume is that of the simple shape, not of the material, so this is only a rough
+    // guess. With this limit bread, buckets, baskets and most bottles and bowls float. Metal, gems, keys and tools
+    // sink.
+    static bool isLightForItsSize(float mass, float volume)
+    {
+        constexpr float maxFloatingDensity = 0.0005f;
+        return mass < volume * maxFloatingDensity;
+    }
+
     DynamicObject::DynamicObject(const MWWorld::Ptr& ptr, std::shared_ptr<Resource::PhysicsShapeInstance> shapeInstance,
         osg::Quat rotation, float mass, PhysicsTaskScheduler* scheduler, PhysicsSystem* physicsSystem,
         DynamicShapeType shapeType)
@@ -104,11 +117,13 @@ namespace MWPhysics
         , mScale(ptr.getCellRef().getScale(), ptr.getCellRef().getScale(), ptr.getCellRef().getScale())
         , mTaskScheduler(scheduler)
         , mPhysicsSystem(physicsSystem)
+        , mStartPlace{ ptr.getRefData().getPosition().asVec3(), rotation }
     {
         // For dynamic objects, we need to use a convex shape instead of a mesh shape.
         // Jolt's MeshShape cannot collide with other MeshShapes or HeightfieldShapes,
         // which means dynamic objects using mesh shapes would pass through terrain and walls.
-        JPH::Ref<JPH::Shape> convexShape = createConvexShapeFromMesh(mShapeInstance->mCollisionShape.GetPtr(), shapeType);
+        JPH::Ref<JPH::Shape> convexShape
+            = createConvexShapeFromMesh(mShapeInstance->mCollisionShape.GetPtr(), shapeType);
         if (!convexShape)
         {
             Log(Debug::Error) << "Failed to create convex shape for dynamic object: " << ptr.getCellRef().getRefId();
@@ -116,6 +131,7 @@ namespace MWPhysics
         }
 
         mBasePhysicsShape = convexShape;
+        mFloats = isLightForItsSize(mass, convexShape->GetVolume());
         mUsesScaledShape = !(mScale.x() == 1.0f && mScale.y() == 1.0f && mScale.z() == 1.0f);
 
         JPH::Shape* finalShape = mUsesScaledShape
@@ -137,6 +153,9 @@ namespace MWPhysics
         bodyCreationSettings.mLinearDamping = 0.1f;
         bodyCreationSettings.mAngularDamping = 0.2f;
 
+        // Jolt's default limit is meant for metres and far too low for falling
+        bodyCreationSettings.mMaxLinearVelocity = -Constants::MaxFallSpeed;
+
         // Set friction and restitution for realistic collisions
         bodyCreationSettings.mFriction = 0.5f;
         bodyCreationSettings.mRestitution = 0.3f;
@@ -155,9 +174,6 @@ namespace MWPhysics
 
             // Add to world and activate it
             mTaskScheduler->addCollisionObject(mPhysicsBody, true);
-
-            Log(Debug::Verbose) << "Created DynamicObject for " << ptr.getCellRef().getRefId()
-                               << " with mass " << mass;
         }
     }
 
@@ -207,7 +223,14 @@ namespace MWPhysics
             }
 
             mUsesScaledShape = true;
-            bodyInterface.SetShape(getPhysicsBody(), newShape, true, JPH::EActivation::Activate);
+            bodyInterface.SetShape(getPhysicsBody(), newShape, false, JPH::EActivation::Activate);
+
+            // Keep the mass. The one Jolt would calculate from the volume is far too high in game units.
+            JPH::MassProperties massProperties = newShape->GetMassProperties();
+            massProperties.ScaleToMass(mMass);
+            JPH::BodyLockWrite lockBody(mTaskScheduler->getBodyLockInterface(), getPhysicsBody());
+            if (lockBody.Succeeded())
+                lockBody.GetBody().GetMotionProperties()->SetMassProperties(JPH::EAllowedDOFs::All, massProperties);
         }
     }
 
@@ -235,6 +258,7 @@ namespace MWPhysics
     {
         if (mPhysicsBody == nullptr)
             return;
+        mStillTime = 0.0f;
         JPH::BodyInterface& bodyInterface = mTaskScheduler->getBodyInterface();
         bodyInterface.SetLinearAndAngularVelocity(getPhysicsBody(), JPH::Vec3::sZero(), JPH::Vec3::sZero());
         bodyInterface.SetPosition(
@@ -247,6 +271,48 @@ namespace MWPhysics
             return;
         mTaskScheduler->getBodyInterface().SetRotation(
             getPhysicsBody(), Misc::Convert::toJolt(rotation), JPH::EActivation::Activate);
+    }
+
+    void DynamicObject::updateRestPlace(float dt, bool held)
+    {
+        // Long enough to leave out the moment at which a thrown object turns around in the air
+        constexpr float minStillTime = 0.5f;
+        constexpr float maxSpeed = 10.0f;
+
+        if (mPhysicsBody == nullptr)
+            return;
+
+        if (held)
+        {
+            mStillTime = 0.0f;
+            return;
+        }
+
+        if (!isActive())
+        {
+            if (mStillTime >= minStillTime)
+                return; // nothing has changed
+            mStillTime = minStillTime;
+        }
+        else if (getLinearVelocity().length2() < maxSpeed * maxSpeed)
+            mStillTime += dt;
+        else
+            mStillTime = 0.0f;
+
+        if (mStillTime >= minStillTime)
+            mRestPlace = Place{ getSimulationPosition(), getSimulationRotation() };
+    }
+
+    void DynamicObject::putToRest(const Place& place)
+    {
+        if (mPhysicsBody == nullptr)
+            return;
+        JPH::BodyInterface& bodyInterface = mTaskScheduler->getBodyInterface();
+        bodyInterface.SetLinearAndAngularVelocity(getPhysicsBody(), JPH::Vec3::sZero(), JPH::Vec3::sZero());
+        bodyInterface.SetPositionAndRotation(getPhysicsBody(), Misc::Convert::toJolt<JPH::RVec3>(place.mPosition),
+            Misc::Convert::toJolt(place.mRotation), JPH::EActivation::DontActivate);
+        bodyInterface.DeactivateBody(getPhysicsBody());
+        mStillTime = 0.0f;
     }
 
     osg::Quat DynamicObject::getSimulationRotation() const
@@ -317,6 +383,31 @@ namespace MWPhysics
         bodyInterface.SetAngularVelocity(getPhysicsBody(), Misc::Convert::toJolt<JPH::Vec3>(velocity));
     }
 
+    void DynamicObject::applyRollingResistance(float dt)
+    {
+        // Jolt has no rolling resistance, so round objects would roll on for ever on ground that is almost flat.
+        // With this they only roll on slopes steeper than about 1:25.
+        constexpr float maxSlope = 0.04f;
+        constexpr float maxVerticalSpeed = 50.0f; // faster than this it is falling, not rolling
+
+        if (mPhysicsBody == nullptr)
+            return;
+        JPH::BodyLockWrite lock(mTaskScheduler->getBodyLockInterface(), getPhysicsBody());
+        if (!lock.Succeeded() || !lock.GetBody().IsActive())
+            return;
+        JPH::Body& body = lock.GetBody();
+        if (std::abs(body.GetLinearVelocity().GetZ()) > maxVerticalSpeed)
+            return;
+
+        // This balances the pull of gravity on a rolling cylinder on the steepest slope that should hold it
+        const float radius = std::max(body.GetShape()->GetInnerRadius(), 1.0f);
+        const float deceleration = 2.0f * Constants::GravityUnits * maxSlope / radius;
+        const JPH::Vec3 velocity = body.GetAngularVelocity();
+        const float speed = velocity.Length();
+        if (speed > 0.0f)
+            body.SetAngularVelocity(velocity * std::max(0.0f, 1.0f - deceleration * dt / speed));
+    }
+
     bool DynamicObject::isActive() const
     {
         if (mPhysicsBody == nullptr)
@@ -343,11 +434,10 @@ namespace MWPhysics
         return true;
     }
 
-    void DynamicObject::onContactAdded(const JPH::Body& withBody, const JPH::ContactManifold& inManifold,
-        JPH::ContactSettings& ioSettings)
+    void DynamicObject::onContactAdded(
+        const JPH::Body& withBody, const JPH::ContactManifold& inManifold, JPH::ContactSettings& ioSettings)
     {
-        // Could add sound effects, particle effects, etc. here based on collision
-        // For now, just let Jolt handle the physics response
+        // Nothing to do, Jolt handles the physics response
     }
 
     void DynamicObject::updateBuoyancy(float waterHeight, float gravity, float dt)
@@ -355,63 +445,23 @@ namespace MWPhysics
         if (mPhysicsBody == nullptr)
             return;
 
-        // Use Jolt's built-in buoyancy system which correctly handles:
-        // - World-space shape bounds (works with rotated shapes)
-        // - Proper submerged volume calculation
-        // - Physically correct buoyancy and drag forces
+        // More than 1 rises, less than 1 sinks
+        const float buoyancy = mFloats ? 1.2f : 0.5f;
+        constexpr float linearDrag = 0.5f;
+        constexpr float angularDrag = 0.05f;
 
-        // Water surface is a horizontal plane at waterHeight
-        // In OpenMW/Jolt coordinate system, Z is up
-        JPH::RVec3 surfacePosition(0.0, 0.0, static_cast<double>(waterHeight));
-        JPH::Vec3 surfaceNormal(0.0f, 0.0f, 1.0f);  // Points up (out of water)
-
-        // Gravity vector points down in Z
-        JPH::Vec3 gravityVec(0.0f, 0.0f, -gravity);
-
-        // Buoyancy parameters (from Jolt documentation):
-        // - buoyancy: 1.0 = neutral, < 1.0 sinks, > 1.0 floats
-        // - linearDrag: ~0.3-0.5 for water resistance
-        // - angularDrag: ~0.01-0.05 for rotational damping
-        constexpr float buoyancy = 1.2f;      // Slightly buoyant (most objects float)
-        constexpr float linearDrag = 0.5f;    // Water resistance
-        constexpr float angularDrag = 0.05f;  // Rotational damping
-        JPH::Vec3 fluidVelocity = JPH::Vec3::sZero();  // Still water
-
-        // Use BodyInterface::ApplyBuoyancyImpulse which:
-        // 1. Wakes up sleeping bodies automatically
-        // 2. Calculates submerged volume using world-space shape geometry
-        // 3. Applies proper buoyancy force at center of buoyancy
-        // 4. Applies linear and angular drag
-        JPH::BodyInterface& bodyInterface = mTaskScheduler->getBodyInterface();
-        bool wasInWater = bodyInterface.ApplyBuoyancyImpulse(
-            getPhysicsBody(),
-            surfacePosition,
-            surfaceNormal,
-            buoyancy,
-            linearDrag,
-            angularDrag,
-            fluidVelocity,
-            gravityVec,
-            dt
-        );
-
-        // Track water state for effects/sounds
-        if (wasInWater != mInWater)
+        bool wasInWater = false;
         {
-            if (wasInWater)
-            {
-                Log(Debug::Verbose) << "DynamicObject " << getPtr().getCellRef().getRefId()
-                                    << " entered water at waterHeight=" << waterHeight;
-            }
-            else
-            {
-                Log(Debug::Verbose) << "DynamicObject " << getPtr().getCellRef().getRefId()
-                                    << " left water";
-            }
+            // BodyInterface::ApplyBuoyancyImpulse would wake up everything that lies under water, and keep it awake
+            JPH::BodyLockWrite lock(mTaskScheduler->getBodyLockInterface(), getPhysicsBody());
+            if (!lock.Succeeded() || !lock.GetBody().IsActive())
+                return;
+            wasInWater = lock.GetBody().ApplyBuoyancyImpulse(JPH::RVec3(0, 0, waterHeight), JPH::Vec3::sAxisZ(),
+                buoyancy, linearDrag, angularDrag, JPH::Vec3::sZero(), JPH::Vec3(0, 0, -gravity), dt);
         }
+
         mInWater = wasInWater;
 
-        // Update submersion depth for gameplay purposes (if needed)
         if (mInWater)
         {
             osg::Vec3f position = getCenterPosition();

@@ -522,8 +522,9 @@ namespace MWBase
         virtual float getPhysicsFrameRateDt() const = 0;
 
         /// Apply melee hit impulse to dynamic objects in a cone from origin in direction
-        virtual void applyMeleeHitToDynamicObjects(const osg::Vec3f& origin, const osg::Vec3f& direction,
-            float reach, float attackStrength) = 0;
+        virtual void applyMeleeHitToDynamicObjects(
+            const osg::Vec3f& origin, const osg::Vec3f& direction, float reach, float attackStrength)
+            = 0;
 
         // Oblivion/Skyrim style object grabbing
         /// Attempt to grab a dynamic object in front of the player

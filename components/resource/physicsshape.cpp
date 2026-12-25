@@ -4,6 +4,7 @@
 #include <string>
 
 #include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 #include <components/debug/debuglog.hpp>
@@ -31,5 +32,9 @@ namespace Resource
         : PhysicsShape(*source)
         , mSource(std::move(source))
     {
+        // Animation moves the parts of the shape, so each instance needs its own. The parts themselves stay shared.
+        if (isAnimated() && mCollisionShape != nullptr
+            && mCollisionShape->GetSubType() == JPH::EShapeSubType::MutableCompound)
+            mCollisionShape = static_cast<const JPH::MutableCompoundShape&>(*mCollisionShape).Clone().GetPtr();
     }
 }

@@ -3,7 +3,7 @@
 # Default shape (if not listed): box
 
 # Pattern matching rules (tried in order, for items without an exact match)
-# Use * for wildcard matching
+# Use * for any text and ? for any one character
 patterns:
   # Bottles and flasks are cylindrical
   - pattern: "misc_com_bottle_*"

@@ -18,10 +18,10 @@ namespace MWPhysics
     // Type of collision shape to use for dynamic objects
     enum class DynamicShapeType
     {
-        Box,      // Axis-aligned bounding box (default)
-        Sphere,   // Sphere (for round objects like gems, eggs)
-        Capsule,  // Capsule (for elongated round objects like mushrooms)
-        Cylinder  // Cylinder (for bottles, cups, bowls)
+        Box, // Bounding box of the model (default)
+        Sphere, // Sphere (for round objects like gems, eggs)
+        Capsule, // Capsule (for elongated round objects like mushrooms)
+        Cylinder // Cylinder (for bottles, cups, bowls)
     };
 
     // Configuration for collision shape mappings loaded from YAML
@@ -48,7 +48,7 @@ namespace MWPhysics
             DynamicShapeType shape;
         };
 
-        // Check if an ID matches a wildcard pattern (supports * wildcard)
+        // Check if an ID matches a wildcard pattern (* stands for any text, ? for any one character)
         static bool matchesPattern(const std::string& id, const std::string& pattern);
 
         // Parse shape type string to enum
