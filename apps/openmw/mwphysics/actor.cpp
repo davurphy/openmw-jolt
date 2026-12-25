@@ -31,6 +31,7 @@ namespace MWPhysics
         , mStandingOnPtr(nullptr)
         , mCanWaterWalk(canWaterWalk)
         , mWalkingOnWater(false)
+        , mSimulationPosition(ptr.getRefData().getPosition().asVec3())
         , mMeshTranslation(shape.mCollisionBox.mCenter)
         , mOriginalHalfExtents(shape.mCollisionBox.mExtents)
         , mScale({ 1.0f, 1.0f, 1.0f })

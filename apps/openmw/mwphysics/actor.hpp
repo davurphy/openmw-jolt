@@ -63,6 +63,12 @@ namespace MWPhysics
          */
         void setSimulationPosition(const osg::Vec3f& position);
 
+        /**
+         * Where the actor is drawn: between the last two physics steps, by how far the frame is past the last one.
+         * mPosition is the result of the last step, and the simulation may be writing it.
+         */
+        osg::Vec3f getSimulationPosition() const override { return mSimulationPosition; }
+
         void updateCollisionObjectPosition();
 
         /**
