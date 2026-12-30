@@ -446,7 +446,7 @@ Game Settings
 .. omw-setting::
    :title: actor collision shape type
    :type: int
-   :range: 0, 1, 2
+   :range: 0, 1, 2, 3
    :default: 0 (Axis-aligned bounding box)
    :location: :bdg-success:`Launcher > Settings > Gameplay`
 
@@ -466,6 +466,9 @@ Game Settings
         - Rotating box
       * - 2
         - Cylinder
+      * - 3
+        - Capsule. The round bottom stands closer to slopes, but slides off edges sooner.
+          Actors that are wider than tall get a cylinder.
 
 .. omw-setting::
    :title: player movement ignores animation

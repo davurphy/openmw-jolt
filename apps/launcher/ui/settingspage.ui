@@ -292,6 +292,11 @@
              <string>Cylinder</string>
             </property>
            </item>
+           <item>
+            <property name="text">
+             <string>Capsule</string>
+            </property>
+           </item>
           </widget>
          </item>
         </layout>

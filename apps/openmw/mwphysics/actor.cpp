@@ -3,6 +3,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
@@ -76,6 +77,11 @@ namespace MWPhysics
 
         if (mMeshTranslation.x() == 0.0 && mMeshTranslation.y() == 0.0 && extRatio >= 1.f / 1.1f && extRatio <= 1.1f)
         {
+            // A capsule cannot be wider than it is tall
+            if (collisionShapeType == DetourNavigator::CollisionShapeType::Capsule
+                && mOriginalHalfExtents.z() <= mOriginalHalfExtents.x())
+                collisionShapeType = DetourNavigator::CollisionShapeType::Cylinder;
+
             switch (collisionShapeType)
             {
                 default:
@@ -88,11 +94,23 @@ namespace MWPhysics
                     mRotationallyInvariant = false;
                     break;
                 case DetourNavigator::CollisionShapeType::Cylinder:
+                {
                     JPH::Quat shapeRotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::DegreesToRadians(90.0f));
                     mBasePhysicsShape = new JPH::RotatedTranslatedShape(JPH::Vec3(0.0f, 0.0f, 0.0f), shapeRotation,
                         new JPH::CylinderShape(mOriginalHalfExtents.z(), mOriginalHalfExtents.x()));
                     mRotationallyInvariant = true;
                     break;
+                }
+                case DetourNavigator::CollisionShapeType::Capsule:
+                {
+                    // As tall and as wide as the box, with a half sphere at each end
+                    JPH::Quat shapeRotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::DegreesToRadians(90.0f));
+                    mBasePhysicsShape = new JPH::RotatedTranslatedShape(JPH::Vec3(0.0f, 0.0f, 0.0f), shapeRotation,
+                        new JPH::CapsuleShape(
+                            mOriginalHalfExtents.z() - mOriginalHalfExtents.x(), mOriginalHalfExtents.x()));
+                    mRotationallyInvariant = true;
+                    break;
+                }
             }
             mCollisionShapeType = collisionShapeType;
         }

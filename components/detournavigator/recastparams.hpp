@@ -25,6 +25,7 @@ namespace DetourNavigator
             case CollisionShapeType::RotatingBox:
                 return agentBounds.mHalfExtents.x();
             case CollisionShapeType::Cylinder:
+            case CollisionShapeType::Capsule:
                 return std::max(agentBounds.mHalfExtents.x(), agentBounds.mHalfExtents.y());
         }
         assert(false && "Unsupported agent shape type");

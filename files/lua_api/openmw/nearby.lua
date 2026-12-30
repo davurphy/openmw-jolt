@@ -130,6 +130,8 @@
 -- @field [parent=#COLLISION_SHAPE_TYPE] #number RotatingBox is used for Creatures with big difference in width and
 -- height.
 -- @field [parent=#COLLISION_SHAPE_TYPE] #number Cylinder is used for NPC and symmetric Creatures.
+-- @field [parent=#COLLISION_SHAPE_TYPE] #number Capsule is used for NPC and symmetric Creatures that are taller than
+-- wide.
 
 ---
 -- @type FIND_PATH_STATUS

@@ -9,6 +9,7 @@
 
 #include <components/esm3/loadacti.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/settings/values.hpp>
 #include <components/testing/util.hpp>
 
 #include <gtest/gtest.h>
@@ -89,6 +90,7 @@ osg::Geode {
 
             void TearDown() override
             {
+                Settings::game().mActorCollisionShapeType.set(DetourNavigator::CollisionShapeType::Aabb);
                 mPhysics.reset();
                 TestActorClass::sStats = nullptr;
             }
@@ -99,6 +101,14 @@ osg::Geode {
                 for (int i = 0; i < 3; ++i)
                     position.pos[i] = place[i];
                 mRef->mData.setPosition(position);
+            }
+
+            // A ray across the actor, at a height above its feet and at a distance to the side of its middle
+            bool rayHitsActor(float height, float side)
+            {
+                const osg::Vec3f at = mPlace + osg::Vec3f(0, side, height);
+                return mPhysics->castRay(at - osg::Vec3f(100, 0, 0), at + osg::Vec3f(100, 0, 0), {}, {}, Layers::ACTOR)
+                    .mHit;
             }
 
             Actor* addActor()
@@ -149,6 +159,35 @@ osg::Geode {
             // A result worked out before the move must not bring the actor back
             actor->setSimulationPosition(mPlace);
             EXPECT_EQ(actor->getSimulationPosition(), newPlace);
+        }
+
+        TEST_F(MWPhysicsActorTest, boxActorHasCorners)
+        {
+            Settings::game().mActorCollisionShapeType.set(DetourNavigator::CollisionShapeType::Aabb);
+            Actor* const actor = addActor();
+            ASSERT_NE(actor, nullptr);
+            EXPECT_EQ(actor->getCollisionShapeType(), DetourNavigator::CollisionShapeType::Aabb);
+            EXPECT_TRUE(rayHitsActor(30, 0));
+            EXPECT_TRUE(rayHitsActor(58, 8));
+            EXPECT_TRUE(rayHitsActor(2, 8));
+        }
+
+        TEST_F(MWPhysicsActorTest, capsuleActorIsRoundAtBothEnds)
+        {
+            Settings::game().mActorCollisionShapeType.set(DetourNavigator::CollisionShapeType::Capsule);
+            Actor* const actor = addActor();
+            ASSERT_NE(actor, nullptr);
+            EXPECT_EQ(actor->getCollisionShapeType(), DetourNavigator::CollisionShapeType::Capsule);
+            // As tall and as wide as the box of 20 by 20 by 60 units
+            EXPECT_TRUE(rayHitsActor(30, 0));
+            EXPECT_TRUE(rayHitsActor(30, 9.5f));
+            EXPECT_TRUE(rayHitsActor(59, 0));
+            EXPECT_TRUE(rayHitsActor(1, 0));
+            EXPECT_FALSE(rayHitsActor(30, 10.5f));
+            EXPECT_FALSE(rayHitsActor(61, 0));
+            // Where the box has its corners
+            EXPECT_FALSE(rayHitsActor(58, 8));
+            EXPECT_FALSE(rayHitsActor(2, 8));
         }
 
         TEST_F(MWPhysicsActorTest, shiftedActorIsDrawnShiftedToo)
