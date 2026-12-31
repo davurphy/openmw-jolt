@@ -124,7 +124,7 @@ namespace MWPhysics
             // if the CharacterController tells us to do so
             if (actor.mMovement.z() > 0 && actor.mInert && rules.inWater(actor.mPosition.z()))
             {
-                velocity = osg::Vec3f(0, 0, 1) * 25;
+                velocity = osg::Vec3f(0, 0, 1) * sFloatUpSpeed;
             }
             else if (rules.isCarried(actor.mPosition.z()))
             {
@@ -272,7 +272,7 @@ namespace MWPhysics
                 if (perpendicular.length2() > 0.0f)
                 {
                     perpendicular.normalize();
-                    if (std::abs(perpendicular.z()) > 0.7071f)
+                    if (std::abs(perpendicular.z()) > sUprightAxis)
                         return false;
                 }
             }
@@ -320,8 +320,7 @@ namespace MWPhysics
                 if ((state.mPosition - nextpos).length2() > 0.0001)
                 {
                     // trace to where character would go if there were no obstructions
-                    tracer.doTrace(
-                        actor.mPhysicsBody, state.mPosition, nextpos, physicsSystem, collisionMask, actor.mIsOnGround);
+                    tracer.doTrace(actor.mPhysicsBody, state.mPosition, nextpos, physicsSystem, collisionMask);
 
                     // check for obstructions
                     if (tracer.mFraction >= 1.0f)
@@ -393,8 +392,7 @@ namespace MWPhysics
             {
                 auto dropDistance = 2 * sGroundOffset + (actor.mIsOnGround ? sStepSizeDown : 0);
                 osg::Vec3f to = state.mPosition - osg::Vec3f(0, 0, dropDistance);
-                tracer.doTrace(
-                    actor.mPhysicsBody, state.mPosition, to, physicsSystem, collisionMask, actor.mIsOnGround);
+                tracer.doTrace(actor.mPhysicsBody, state.mPosition, to, physicsSystem, collisionMask);
                 if (tracer.mFraction < 1.0f)
                 {
                     // Check if we hit an actor using the layer
@@ -497,7 +495,8 @@ namespace MWPhysics
         if (rayHit)
         {
             JPH::RVec3 hitPointWorld = ray.GetPointOnRay(hit.mFraction);
-            if (((Misc::Convert::toOsg(hitPointWorld) - tracer.mEndPos + offset).length2() > 35 * 35
+            if (((Misc::Convert::toOsg(hitPointWorld) - tracer.mEndPos + offset).length2()
+                        > sSpawnPointTolerance * sSpawnPointTolerance
                     || !isWalkableSlope(tracer.mPlaneNormal)))
             {
                 JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), hit.mBodyID);
@@ -584,9 +583,9 @@ namespace MWPhysics
 
         auto tempPosition = actor.mPosition;
 
-        if (actor.mStuckFrames >= 10)
+        if (actor.mStuckFrames >= sStuckFramesLimit)
         {
-            if ((actor.mLastStuckPosition - actor.mPosition).length2() < 100)
+            if ((actor.mLastStuckPosition - actor.mPosition).length2() < sStuckRetryDistance * sStuckRetryDistance)
                 return;
             else
             {
@@ -689,7 +688,7 @@ namespace MWPhysics
                     else
                     // try again but fixed distance up
                     {
-                        auto contactCallback4 = gatherContacts({ 0.0, 0.0, 10.0 });
+                        auto contactCallback4 = gatherContacts({ 0.0, 0.0, sUnstuckLift });
                         // success
                         if (contactCallback4.mDistance > contactCallback.mDistance)
                             tempPosition = goodPosition - verticalHalfExtent;

@@ -37,8 +37,8 @@ namespace MWPhysics
         // Stairstepping algorithms work by moving up to avoid the step, moving forwards, then moving back down onto the
         // ground. This algorithm has a couple of minor problems, but they don't cause problems for sane geometry, and
         // just prevent stepping on insane geometry.
-        mUpStepper.doTrace(mColObj, position, position + osg::Vec3f(0.0f, 0.0f, Constants::sStepSizeUp), mColWorld,
-            collisionMask, onGround);
+        mUpStepper.doTrace(
+            mColObj, position, position + osg::Vec3f(0.0f, 0.0f, Constants::sStepSizeUp), mColWorld, collisionMask);
 
         float upDistance = 0;
         if (mUpStepper.mHitBodyID.IsInvalid())
@@ -121,15 +121,14 @@ namespace MWPhysics
                 downStepSize = upDistance;
             else
                 downStepSize = moveDistance + upDistance + sStepSizeDown;
-            mDownStepper.doTrace(mColObj, tracerDest, tracerDest + osg::Vec3f(0.0f, 0.0f, -downStepSize), mColWorld,
-                collisionMask, onGround);
+            mDownStepper.doTrace(
+                mColObj, tracerDest, tracerDest + osg::Vec3f(0.0f, 0.0f, -downStepSize), mColWorld, collisionMask);
 
             // can't step down onto air, non-walkable-slopes, or actors
-            // NOTE: using a capsule causes isWalkableSlope (used in canStepDown) to fail on certain geometry that were
-            // intended to be valid at the bottoms of stairs (like the bottoms of the staircases in aldruhn's guild of
-            // mages) The old code worked around this by trying to do mTracer again with a fixed distance of sMinStep
-            // (10.0) but it caused all sorts of other problems. Switched back to cylinders to avoid that and similer
-            // problems.
+            // NOTE: with a capsule, isWalkableSlope (used in canStepDown) can fail on geometry that was intended to be
+            // valid at the bottoms of stairs (like the bottoms of the staircases in aldruhn's guild of mages). Trying
+            // mTracer again with a fixed distance (attempts 2 and 3 above) was added for such places. Which shape an
+            // actor has is the setting "actor collision shape type".
             if (canStepDown(mDownStepper))
             {
                 break;
