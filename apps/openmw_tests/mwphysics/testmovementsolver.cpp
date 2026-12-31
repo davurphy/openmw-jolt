@@ -994,6 +994,26 @@ osg::Geode {
             EXPECT_EQ(actor->getStance().halfHeight(), 64);
         }
 
+        TEST_P(MovementSolverTest, unstuckPassLeavesTheBodyOfTheActorAlone)
+        {
+            addScene({ ground(), boxBetween(osg::Vec3f(-500, 100, 0), osg::Vec3f(500, 400, 400)) });
+            // Six units into the wall
+            ActorFrameData data = start(osg::Vec3f(0, 106 - halfDepth(), 1));
+            JPH::BodyInterface& bodies = mPhysics->getJoltSystem()->GetBodyInterface();
+            bodies.DeactivateBody(data.mPhysicsBody);
+            ASSERT_FALSE(bodies.IsActive(data.mPhysicsBody));
+            const osg::Vec3f bodyPosition = Misc::Convert::toOsg(bodies.GetPosition(data.mPhysicsBody));
+            const osg::Vec3f stuckAt = data.mPosition;
+            data.mMovement = forward(100);
+            MovementSolver::unstuck(data, mPhysics->getJoltSystem());
+
+            // The pass found a way out of the wall
+            EXPECT_LT(data.mPosition.y(), stuckAt.y());
+            // and neither woke nor moved the body to do so
+            EXPECT_FALSE(bodies.IsActive(data.mPhysicsBody));
+            EXPECT_EQ(Misc::Convert::toOsg(bodies.GetPosition(data.mPhysicsBody)), bodyPosition);
+        }
+
         INSTANTIATE_TEST_SUITE_P(Shapes, MovementSolverTest,
             testing::Values(ShapeCase{ "Box", DetourNavigator::CollisionShapeType::Aabb, false, 16.f },
                 ShapeCase{ "Cylinder", DetourNavigator::CollisionShapeType::Cylinder, false, 16.f },

@@ -51,7 +51,8 @@ namespace MWPhysics
             const WorldFrameData& worldData);
         /// Pushes the items and tells the scripts of the objects that move() noted, and clears the notes
         static void applyContacts(ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem);
-        static void unstuck(ActorFrameData& actor, JPH::PhysicsSystem* physicsSystem);
+        /// Moves \a actor out of what it is stuck in. Like move(), it changes nothing but \a actor.
+        static void unstuck(ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem);
     };
 }
 

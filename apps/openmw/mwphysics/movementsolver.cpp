@@ -573,7 +573,7 @@ namespace MWPhysics
         return delta + delta.Normalized() * sCollisionMargin;
     }
 
-    void MovementSolver::unstuck(ActorFrameData& actor, JPH::PhysicsSystem* physicsSystem)
+    void MovementSolver::unstuck(ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem)
     {
         if (actor.mSkipCollisionDetection) // noclipping/tcl
             return;
@@ -605,8 +605,8 @@ namespace MWPhysics
         if (!actor.mIsOnGround || actor.mIsOnSlope)
             velocity += actor.mInertia;
 
-        // because of the internal collision box offset hack, and the fact that we're moving the collision box manually,
-        // we need to replicate part of the collision box's transform process from scratch
+        // the shape is tested at places of our choosing, which are given to the test directly: the body stays where
+        // it is
         osg::Vec3f refPosition = tempPosition + verticalHalfExtent;
         osg::Vec3f goodPosition = refPosition;
 
@@ -615,10 +615,7 @@ namespace MWPhysics
         {
             const JPH::Body& actorBody = lock.GetBody();
             const JPH::ShapeRefC shape = actorBody.GetShape();
-            const JPH::RMat44& trans = actorBody.GetWorldTransform();
-
-            JPH::RMat44 oldTransformJolt(trans);
-            JPH::RMat44 newTransformJolt(oldTransformJolt);
+            JPH::RMat44 newTransformJolt = actorBody.GetWorldTransform();
             const JPH::Vec3 scale = JPH::Vec3::sReplicate(1.0f);
 
             // Create a mask from the actor, excluding projectiles.
@@ -632,13 +629,9 @@ namespace MWPhysics
             MaskedObjectLayerFilter objectLayerFilter(collisionMask);
             lock.ReleaseLock();
 
-            JPH::BodyInterface& bodyInterface = physicsSystem->GetBodyInterface();
-
             auto gatherContacts = [&](JPH::Vec3 newOffset) -> ContactCollectionCallback {
                 goodPosition = refPosition + Misc::Convert::toOsg(addMarginToDelta(newOffset));
                 newTransformJolt.SetTranslation(Misc::Convert::toJolt<JPH::RVec3>(goodPosition));
-                bodyInterface.SetPosition(
-                    actor.mPhysicsBody, newTransformJolt.GetTranslation(), JPH::EActivation::Activate);
 
                 // Collide with all edges, dont collect face data and ignore backfaces
                 JPH::CollideShapeSettings settings;
@@ -701,8 +694,6 @@ namespace MWPhysics
                 actor.mLastStuckPosition = { 0, 0, 0 };
             }
 
-            bodyInterface.SetPosition(
-                actor.mPhysicsBody, oldTransformJolt.GetTranslation(), JPH::EActivation::Activate);
             actor.mPosition = tempPosition;
         }
         else
