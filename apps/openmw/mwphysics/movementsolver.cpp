@@ -64,6 +64,44 @@ namespace MWPhysics
             object->push(direction, speed);
     }
 
+    namespace
+    {
+        // The questions the solver asks about how an actor moves. An actor can cross its swim level within a step, so
+        // the questions that depend on its height are asked for the height that matters at that point.
+        class MovementRules
+        {
+        public:
+            explicit MovementRules(const ActorFrameData& actor)
+                : mFlying(actor.mFlying)
+                , mSwimLevel(actor.mSwimLevel + actor.mHalfExtentsZ)
+            {
+            }
+
+            bool isFlying() const { return mFlying; }
+
+            bool inWater(float z) const { return z < mSwimLevel; }
+
+            bool outOfWater(float z) const { return z >= mSwimLevel; }
+
+            // Water or flight carries the actor: it moves where it looks and gravity does not pull it down
+            bool isCarried(float z) const { return inWater(z) || mFlying; }
+
+            // The actor is on foot or in the air above the water: slopes, steps and the ground matter to it
+            bool walks(float z) const { return !mFlying && outOfWater(z); }
+
+            // Only flying actors may leave the water upwards
+            bool wouldSwimOutOfWater(float fromZ, float toZ) const
+            {
+                return !mFlying && toZ > mSwimLevel && inWater(fromZ);
+            }
+
+        private:
+            const bool mFlying;
+            // For the middle of the actor, which is the height the solver works with
+            const float mSwimLevel;
+        };
+    }
+
     osg::Vec3f MovementSolver::traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, Actor* actor,
         JPH::PhysicsSystem* physicsSystem, float maxHeight)
     {
@@ -138,7 +176,7 @@ namespace MWPhysics
         // physicActor->getScaledMeshTranslation()
         actor.mPosition.z() += actor.mHalfExtentsZ; // vanilla-accurate
 
-        float swimlevel = actor.mSwimLevel + actor.mHalfExtentsZ;
+        const MovementRules rules(actor);
 
         ActorTracer tracer;
 
@@ -146,11 +184,11 @@ namespace MWPhysics
 
         // Dead and paralyzed actors underwater will float to the surface,
         // if the CharacterController tells us to do so
-        if (actor.mMovement.z() > 0 && actor.mInert && actor.mPosition.z() < swimlevel)
+        if (actor.mMovement.z() > 0 && actor.mInert && rules.inWater(actor.mPosition.z()))
         {
             velocity = osg::Vec3f(0, 0, 1) * 25;
         }
-        else if (actor.mPosition.z() < swimlevel || actor.mFlying)
+        else if (rules.isCarried(actor.mPosition.z()))
         {
             velocity = (osg::Quat(actor.mRotation.x(), osg::Vec3f(-1, 0, 0))
                            * osg::Quat(actor.mRotation.y(), osg::Vec3f(0, 0, -1)))
@@ -194,10 +232,10 @@ namespace MWPhysics
         for (int iterations = 0; iterations < sMaxIterations && remainingTime > 0.0001f; ++iterations)
         {
             osg::Vec3f nextpos = newPosition + velocity * remainingTime;
-            bool underwater = newPosition.z() < swimlevel;
+            bool underwater = rules.inWater(newPosition.z());
 
             // If not able to fly, don't allow to swim up into the air
-            if (!actor.mFlying && nextpos.z() > swimlevel && underwater)
+            if (rules.wouldSwimOutOfWater(newPosition.z(), nextpos.z()))
             {
                 const osg::Vec3f down(0, 0, -1);
                 velocity = reject(velocity, down);
@@ -226,7 +264,7 @@ namespace MWPhysics
                 break;
             }
 
-            bool seenGround = !actor.mFlying && !underwater
+            bool seenGround = !rules.isFlying() && !underwater
                 && ((actor.mIsOnGround && !actor.mIsOnSlope) || isWalkableSlope(tracer.mPlaneNormal));
 
             // We hit something. Check if we can step up.
@@ -275,7 +313,7 @@ namespace MWPhysics
             {
                 if (actor.mIsAquatic && newPosition.z() + actor.mHalfExtentsZ > actor.mWaterlevel)
                     newPosition = oldPosition;
-                else if (!actor.mFlying && actor.mPosition.z() >= swimlevel)
+                else if (rules.walks(actor.mPosition.z()))
                     forceGroundTest = true;
             }
             else
@@ -377,7 +415,7 @@ namespace MWPhysics
                 // usedSeamLogic) and doing so would actually break air control in some situations where vanilla allows
                 // air control. Vanilla actually allows you to slide up slopes as long as you're in the "walking"
                 // animation, which can be true even in the air, so allowing this for seams isn't a compatibility break.
-                if (newPosition.z() >= swimlevel && !actor.mFlying && !isWalkableSlope(planeNormal) && !usedSeamLogic)
+                if (rules.walks(newPosition.z()) && !isWalkableSlope(planeNormal) && !usedSeamLogic)
                     newVelocity.z() = std::min(newVelocity.z(), velocity.z());
 
                 numTimesSlid += 1;
@@ -389,7 +427,7 @@ namespace MWPhysics
 
         bool isOnGround = false;
         bool isOnSlope = false;
-        if (forceGroundTest || (actor.mInertia.z() <= 0.f && newPosition.z() >= swimlevel))
+        if (forceGroundTest || (actor.mInertia.z() <= 0.f && rules.outOfWater(newPosition.z())))
         {
             auto dropDistance = 2 * sGroundOffset + (actor.mIsOnGround ? sStepSizeDown : 0);
             osg::Vec3f to = newPosition - osg::Vec3f(0, 0, dropDistance);
@@ -439,7 +477,7 @@ namespace MWPhysics
             }
         }
 
-        if ((isOnGround && !isOnSlope) || newPosition.z() < swimlevel || actor.mFlying)
+        if ((isOnGround && !isOnSlope) || rules.isCarried(newPosition.z()))
             actor.mInertia = osg::Vec3f(0.f, 0.f, 0.f);
         else
         {
