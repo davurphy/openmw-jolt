@@ -81,9 +81,29 @@ namespace MWPhysics
         int mAge = 0;
     };
 
+    /// What the movement solver needs to know about an actor, for code that has no game world to ask (tests)
+    struct ActorFrameParams
+    {
+        JPH::BodyID mPhysicsBody;
+        JPH::ObjectLayer mCollisionMask = 0;
+        float mHalfExtentsZ = 0.f;
+        float mWaterlevel = 0.f;
+        float mSwimLevel = 0.f;
+        float mSlowFall = 1.f;
+        bool mIsOnGround = false;
+        bool mIsOnSlope = false;
+        bool mInert = false;
+        bool mFlying = false;
+        bool mIsAquatic = false;
+        bool mWaterCollision = false;
+        bool mSkipCollisionDetection = false;
+        bool mIsPlayer = false;
+    };
+
     struct ActorFrameData
     {
         ActorFrameData(Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer);
+        explicit ActorFrameData(const ActorFrameParams& params);
         osg::Vec3f mPosition;
         osg::Vec3f mInertia;
         bool mIsOnGround;
@@ -113,6 +133,7 @@ namespace MWPhysics
     struct WorldFrameData
     {
         WorldFrameData();
+        WorldFrameData(bool isInStorm, const osg::Vec3f& stormDirection);
         bool mIsInStorm;
         osg::Vec3f mStormDirection;
     };

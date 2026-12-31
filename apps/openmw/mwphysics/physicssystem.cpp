@@ -1778,9 +1778,40 @@ namespace MWPhysics
     {
     }
 
+    ActorFrameData::ActorFrameData(const ActorFrameParams& params)
+        : mPosition()
+        , mIsOnGround(params.mIsOnGround)
+        , mIsOnSlope(params.mIsOnSlope)
+        , mWalkingOnWater(false)
+        , mInert(params.mInert)
+        , mPhysicsBody(params.mPhysicsBody)
+        , mSwimLevel(params.mSwimLevel)
+        , mSlowFall(params.mSlowFall)
+        , mRotation()
+        , mMovement()
+        , mWaterlevel(params.mWaterlevel)
+        , mHalfExtentsZ(params.mHalfExtentsZ)
+        , mOldHeight(0)
+        , mStuckFrames(0)
+        , mFlying(params.mFlying)
+        , mWasOnGround(params.mIsOnGround)
+        , mIsAquatic(params.mIsAquatic)
+        , mWaterCollision(params.mWaterCollision)
+        , mSkipCollisionDetection(params.mSkipCollisionDetection)
+        , mIsPlayer(params.mIsPlayer)
+        , mCollisionMask(params.mCollisionMask)
+    {
+    }
+
     WorldFrameData::WorldFrameData()
         : mIsInStorm(MWBase::Environment::get().getWorld()->isInStorm())
         , mStormDirection(MWBase::Environment::get().getWorld()->getStormDirection())
+    {
+    }
+
+    WorldFrameData::WorldFrameData(bool isInStorm, const osg::Vec3f& stormDirection)
+        : mIsInStorm(isInStorm)
+        , mStormDirection(stormDirection)
     {
     }
 

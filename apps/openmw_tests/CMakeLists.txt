@@ -25,6 +25,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwphysics/testactor.cpp
     mwphysics/testcollision.cpp
     mwphysics/testdynamicobject.cpp
+    mwphysics/testmovementsolver.cpp
     mwphysics/testscriptedcollisions.cpp
 
     mwscript/testscripts.cpp
