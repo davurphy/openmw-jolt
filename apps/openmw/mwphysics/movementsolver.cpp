@@ -100,6 +100,378 @@ namespace MWPhysics
             // For the middle of the actor, which is the height the solver works with
             const float mSwimLevel;
         };
+
+        // What changes while the solver works out one step of one actor
+        struct MoveState
+        {
+            osg::Vec3f mPosition;
+            osg::Vec3f mVelocity;
+            float mRemainingTime = 0;
+            int mNumTimesSlid = 0;
+            osg::Vec3f mLastSlideNormal{ 0, 0, 1 };
+            osg::Vec3f mLastSlideNormalFallback{ 0, 0, 1 };
+            bool mForceGroundTest = false;
+        };
+
+        struct Footing
+        {
+            bool mOnGround = false;
+            bool mOnSlope = false;
+        };
+
+        // The velocity the actor asks for, turned to where it faces. A jump starts here: it becomes the actor's
+        // inertia.
+        osg::Vec3f wantedVelocity(ActorFrameData& actor, const MovementRules& rules)
+        {
+            osg::Vec3f velocity;
+
+            // Dead and paralyzed actors underwater will float to the surface,
+            // if the CharacterController tells us to do so
+            if (actor.mMovement.z() > 0 && actor.mInert && rules.inWater(actor.mPosition.z()))
+            {
+                velocity = osg::Vec3f(0, 0, 1) * 25;
+            }
+            else if (rules.isCarried(actor.mPosition.z()))
+            {
+                velocity = (osg::Quat(actor.mRotation.x(), osg::Vec3f(-1, 0, 0))
+                               * osg::Quat(actor.mRotation.y(), osg::Vec3f(0, 0, -1)))
+                    * actor.mMovement;
+            }
+            else
+            {
+                velocity = (osg::Quat(actor.mRotation.y(), osg::Vec3f(0, 0, -1))) * actor.mMovement;
+
+                if ((velocity.z() > 0.f && actor.mIsOnGround && !actor.mIsOnSlope)
+                    || (velocity.z() > 0.f && velocity.z() + actor.mInertia.z() <= -velocity.z() && actor.mIsOnSlope))
+                    actor.mInertia = velocity;
+                else if (!actor.mIsOnGround || actor.mIsOnSlope)
+                    velocity = velocity + actor.mInertia;
+            }
+
+            return velocity;
+        }
+
+        void applyStorm(osg::Vec3f& velocity, const WorldFrameData& worldData)
+        {
+            // Now that we have the effective movement vector, apply wind forces to it
+            if (worldData.mIsInStorm && velocity.length() > 0)
+            {
+                const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+                const float fStromWalkMult = store.get<ESM::GameSetting>().find("fStromWalkMult")->mValue.getFloat();
+                const float angleCos = worldData.mStormDirection * velocity / velocity.length();
+                velocity *= 1.f + fStromWalkMult * angleCos;
+            }
+        }
+
+        // Tells the scripts of a static object that an actor walked into it
+        void recordScriptedCollision(
+            const ActorTracer& tracer, const ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem)
+        {
+            if (tracer.mHitObjectLayer != Layers::WATER && tracer.mHitObjectLayer != Layers::DYNAMIC_WORLD)
+            {
+                // For static objects, we need to record script collisions
+                JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), tracer.mHitBodyID);
+                if (lock.Succeeded())
+                {
+                    const JPH::Body& body = lock.GetBody();
+                    // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
+                    uintptr_t userData = body.GetUserData();
+                    if (userData != 0)
+                    {
+                        Object* hitObject = Misc::Convert::toPointerFromUserData<Object>(userData);
+                        if (hitObject != nullptr)
+                        {
+                            hitObject->addCollision(
+                                actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Turns the actor's movement along the surface it ran into. Returns false if the actor is to stop where it
+        // is for this step.
+        bool slide(MoveState& state, ActorTracer& tracer, const ActorFrameData& actor, const MovementRules& rules,
+            const JPH::PhysicsSystem* physicsSystem, bool seenGround, const osg::Vec3f& origVelocity)
+        {
+            const int collisionMask = actor.mCollisionMask;
+
+            // Can't step up, so slide against what we ran into
+            state.mRemainingTime *= (1.0f - tracer.mFraction);
+
+            auto planeNormal = tracer.mPlaneNormal;
+            // need to know the unadjusted normal to handle certain types of seams properly
+            const auto origPlaneNormal = planeNormal;
+
+            // If we touched the ground this frame, and whatever we ran into is a wall of some sort,
+            // pretend that its collision normal is pointing horizontally
+            // (fixes snagging on slightly downward-facing walls, and crawling up the bases of very steep walls
+            // because of the collision margin)
+            if (seenGround && !isWalkableSlope(planeNormal) && planeNormal.z() != 0)
+            {
+                planeNormal.z() = 0;
+                planeNormal.normalize();
+            }
+
+            // Move up to what we ran into (with a bit of a collision margin)
+            if ((state.mPosition - tracer.mEndPos).length2() > sCollisionMargin * sCollisionMargin)
+            {
+                auto direction = state.mVelocity;
+                direction.normalize();
+                state.mPosition = tracer.mEndPos;
+                state.mPosition -= direction * sCollisionMargin;
+            }
+
+            osg::Vec3f newVelocity
+                = (state.mVelocity * planeNormal <= 0.0) ? reject(state.mVelocity, planeNormal) : state.mVelocity;
+            bool usedSeamLogic = false;
+
+            // check for the current and previous collision planes forming an acute angle; slide along the seam if
+            // they do for this, we want to use the original plane normal, or else certain types of geometry will
+            // snag
+            if (state.mNumTimesSlid > 0)
+            {
+                auto dotA = state.mLastSlideNormal * origPlaneNormal;
+                auto dotB = state.mLastSlideNormalFallback * origPlaneNormal;
+                if (state.mNumTimesSlid <= 1) // ignore fallback normal if this is only the first or second slide
+                    dotB = 1.0;
+                if (dotA <= 0.0 || dotB <= 0.0)
+                {
+                    osg::Vec3f bestNormal = state.mLastSlideNormal;
+                    // use previous-to-previous collision plane if it's acute with current plane but actual previous
+                    // plane isn't
+                    if (dotB < dotA)
+                    {
+                        bestNormal = state.mLastSlideNormalFallback;
+                        state.mLastSlideNormal = state.mLastSlideNormalFallback;
+                    }
+
+                    auto constraintVector = bestNormal ^ origPlaneNormal; // cross product
+                    if (constraintVector.length2() > 0) // only if it's not zero length
+                    {
+                        constraintVector.normalize();
+                        newVelocity = project(state.mVelocity, constraintVector);
+
+                        // version of surface rejection for acute crevices/seams
+                        auto averageNormal = bestNormal + origPlaneNormal;
+                        averageNormal.normalize();
+                        tracer.doTrace(actor.mPhysicsBody, state.mPosition,
+                            state.mPosition + averageNormal * (sCollisionMargin * 2.0), physicsSystem, collisionMask);
+                        state.mPosition = (state.mPosition + tracer.mEndPos) / 2.0;
+
+                        usedSeamLogic = true;
+                    }
+                }
+            }
+            // otherwise just keep the normal vector rejection
+
+            // move away from the collision plane slightly, if possible
+            // this reduces getting stuck in some concave geometry, like the gaps above the railings in some
+            // ald'ruhn buildings this is different from the normal collision margin, because the normal collision
+            // margin is along the movement path, but this is along the collision normal
+            if (!usedSeamLogic)
+            {
+                tracer.doTrace(actor.mPhysicsBody, state.mPosition,
+                    state.mPosition + planeNormal * (sCollisionMargin * 2.0), physicsSystem, collisionMask);
+                state.mPosition = (state.mPosition + tracer.mEndPos) / 2.0;
+            }
+
+            // short circuit if we went backwards, but only if it was mostly horizontal and we're on the ground
+            if (seenGround && newVelocity * origVelocity <= 0.0f)
+            {
+                auto perpendicular = newVelocity ^ origVelocity;
+                if (perpendicular.length2() > 0.0f)
+                {
+                    perpendicular.normalize();
+                    if (std::abs(perpendicular.z()) > 0.7071f)
+                        return false;
+                }
+            }
+
+            // Do not allow sliding up steep slopes if there is gravity.
+            // The purpose of this is to prevent air control from letting you slide up tall, unwalkable slopes.
+            // For that purpose, it is not necessary to do it when trying to slide along acute seams/crevices (i.e.
+            // usedSeamLogic) and doing so would actually break air control in some situations where vanilla allows
+            // air control. Vanilla actually allows you to slide up slopes as long as you're in the "walking"
+            // animation, which can be true even in the air, so allowing this for seams isn't a compatibility break.
+            if (rules.walks(state.mPosition.z()) && !isWalkableSlope(planeNormal) && !usedSeamLogic)
+                newVelocity.z() = std::min(newVelocity.z(), state.mVelocity.z());
+
+            state.mNumTimesSlid += 1;
+            state.mLastSlideNormalFallback = state.mLastSlideNormal;
+            state.mLastSlideNormal = origPlaneNormal;
+            state.mVelocity = newVelocity;
+
+            return true;
+        }
+
+        // Moves the actor for the time of the step: straight on until it hits something, then up a step or along
+        // the surface, for as long as there is time left
+        void advance(MoveState& state, ActorTracer& tracer, ActorFrameData& actor, const MovementRules& rules,
+            const JPH::PhysicsSystem* physicsSystem)
+        {
+            const int collisionMask = actor.mCollisionMask;
+            Stepper stepper(physicsSystem, actor.mPhysicsBody);
+            const osg::Vec3f origVelocity = state.mVelocity;
+
+            for (int iterations = 0; iterations < sMaxIterations && state.mRemainingTime > 0.0001f; ++iterations)
+            {
+                osg::Vec3f nextpos = state.mPosition + state.mVelocity * state.mRemainingTime;
+                bool underwater = rules.inWater(state.mPosition.z());
+
+                // If not able to fly, don't allow to swim up into the air
+                if (rules.wouldSwimOutOfWater(state.mPosition.z(), nextpos.z()))
+                {
+                    const osg::Vec3f down(0, 0, -1);
+                    state.mVelocity = reject(state.mVelocity, down);
+                    // NOTE: remainingTime is unchanged before the loop continues
+                    continue; // velocity updated, calculate nextpos again
+                }
+
+                if ((state.mPosition - nextpos).length2() > 0.0001)
+                {
+                    // trace to where character would go if there were no obstructions
+                    tracer.doTrace(
+                        actor.mPhysicsBody, state.mPosition, nextpos, physicsSystem, collisionMask, actor.mIsOnGround);
+
+                    // check for obstructions
+                    if (tracer.mFraction >= 1.0f)
+                    {
+                        state.mPosition = tracer.mEndPos; // ok to move, so set newPosition
+                        break;
+                    }
+                }
+                else
+                {
+                    // The current position and next position are nearly the same, so just exit.
+                    // Since we aren't performing any collision detection, we want to reject the next
+                    // position, so that we don't slowly move inside another object.
+                    break;
+                }
+
+                bool seenGround = !rules.isFlying() && !underwater
+                    && ((actor.mIsOnGround && !actor.mIsOnSlope) || isWalkableSlope(tracer.mPlaneNormal));
+
+                // We hit something. Check if we can step up.
+                float hitHeight = tracer.mHitPoint.z() - tracer.mEndPos.z() + actor.mHalfExtentsZ;
+                osg::Vec3f oldPosition = state.mPosition;
+                bool usedStepLogic = false;
+
+                // Push dynamic objects when we collide with them
+                if (!tracer.mHitBodyID.IsInvalid() && isDynamicObjectLayer(tracer.mHitObjectLayer))
+                    pushDynamicObject(tracer.mHitBodyID, state.mVelocity, physicsSystem);
+
+                // Check if we hit an actor (use layer since we only have BodyID now)
+                bool hitActor = (tracer.mHitObjectLayer == Layers::ACTOR);
+                if (!hitActor)
+                {
+                    if (hitHeight < Constants::sStepSizeUp)
+                    {
+                        // Try to step up onto it.
+                        // NOTE: this modifies newPosition and velocity on its own if successful
+                        usedStepLogic = stepper.step(state.mPosition, state.mVelocity, state.mRemainingTime, seenGround,
+                            iterations == 0, collisionMask);
+                    }
+
+                    recordScriptedCollision(tracer, actor, physicsSystem);
+                }
+                if (usedStepLogic)
+                {
+                    if (actor.mIsAquatic && state.mPosition.z() + actor.mHalfExtentsZ > actor.mWaterlevel)
+                        state.mPosition = oldPosition;
+                    else if (rules.walks(actor.mPosition.z()))
+                        state.mForceGroundTest = true;
+                }
+                else
+                {
+                    if (!slide(state, tracer, actor, rules, physicsSystem, seenGround, origVelocity))
+                        break;
+                }
+            }
+        }
+
+        // Looks for ground under the actor and puts the actor on it
+        Footing findFooting(MoveState& state, ActorTracer& tracer, ActorFrameData& actor, const MovementRules& rules,
+            const JPH::PhysicsSystem* physicsSystem)
+        {
+            const int collisionMask = actor.mCollisionMask;
+
+            bool isOnGround = false;
+            bool isOnSlope = false;
+            if (state.mForceGroundTest || (actor.mInertia.z() <= 0.f && rules.outOfWater(state.mPosition.z())))
+            {
+                auto dropDistance = 2 * sGroundOffset + (actor.mIsOnGround ? sStepSizeDown : 0);
+                osg::Vec3f to = state.mPosition - osg::Vec3f(0, 0, dropDistance);
+                tracer.doTrace(
+                    actor.mPhysicsBody, state.mPosition, to, physicsSystem, collisionMask, actor.mIsOnGround);
+                if (tracer.mFraction < 1.0f)
+                {
+                    // Check if we hit an actor using the layer
+                    bool groundIsActor = (tracer.mHitObjectLayer == Layers::ACTOR);
+                    if (!groundIsActor)
+                    {
+                        isOnGround = true;
+                        isOnSlope = !isWalkableSlope(tracer.mPlaneNormal);
+                        if (!actor.mFlying)
+                            actor.mStandingOn = tracer.mHitBodyID;
+
+                        if (tracer.mHitObjectLayer == Layers::WATER)
+                            actor.mWalkingOnWater = true;
+                        if (!actor.mFlying && !isOnSlope)
+                        {
+                            if (tracer.mFraction * dropDistance > sGroundOffset)
+                                state.mPosition.z() = tracer.mEndPos.z() + sGroundOffset;
+                            else
+                            {
+                                state.mPosition.z() = tracer.mEndPos.z();
+                                tracer.doTrace(actor.mPhysicsBody, state.mPosition,
+                                    state.mPosition + osg::Vec3f(0, 0, 2 * sGroundOffset), physicsSystem,
+                                    collisionMask);
+                                state.mPosition = (state.mPosition + tracer.mEndPos) / 2.0;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // Vanilla allows actors to float on top of other actors. Do not push them off.
+                        if (!actor.mFlying && isWalkableSlope(tracer.mPlaneNormal)
+                            && tracer.mEndPos.z() + sGroundOffset <= state.mPosition.z())
+                            state.mPosition.z() = tracer.mEndPos.z() + sGroundOffset;
+
+                        isOnGround = false;
+                    }
+                }
+                // forcibly treat stuck actors as if they're on flat ground because buggy collisions when inside of
+                // things can/will break ground detection
+                if (actor.mStuckFrames > 0)
+                {
+                    isOnGround = true;
+                    isOnSlope = false;
+                }
+            }
+
+            return Footing{ isOnGround, isOnSlope };
+        }
+
+        // An actor that neither stands nor is carried by water or flight falls
+        void updateInertia(
+            ActorFrameData& actor, const MovementRules& rules, const Footing& footing, float z, float time)
+        {
+            if ((footing.mOnGround && !footing.mOnSlope) || rules.isCarried(z))
+                actor.mInertia = osg::Vec3f(0.f, 0.f, 0.f);
+            else
+            {
+                actor.mInertia.z() -= time * Constants::GravityUnits;
+                if (actor.mInertia.z() < 0)
+                    actor.mInertia.z() *= actor.mSlowFall;
+                actor.mInertia.z() = std::max(actor.mInertia.z(), Constants::MaxFallSpeed);
+                if (actor.mSlowFall < 1.f)
+                {
+                    actor.mInertia.x() *= actor.mSlowFall;
+                    actor.mInertia.y() *= actor.mSlowFall;
+                }
+            }
+        }
     }
 
     osg::Vec3f MovementSolver::traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, Actor* actor,
@@ -156,8 +528,6 @@ namespace MWPhysics
     void MovementSolver::move(
         ActorFrameData& actor, float time, const JPH::PhysicsSystem* physicsSystem, const WorldFrameData& worldData)
     {
-        const int collisionMask = actor.mCollisionMask;
-
         // Reset per-frame data
         actor.mWalkingOnWater = false;
         // Anything to collide with?
@@ -177,325 +547,22 @@ namespace MWPhysics
         actor.mPosition.z() += actor.mHalfExtentsZ; // vanilla-accurate
 
         const MovementRules rules(actor);
-
         ActorTracer tracer;
 
-        osg::Vec3f velocity;
+        MoveState state;
+        state.mVelocity = wantedVelocity(actor, rules);
+        applyStorm(state.mVelocity, worldData);
+        state.mPosition = actor.mPosition;
+        state.mRemainingTime = time;
+        advance(state, tracer, actor, rules, physicsSystem);
 
-        // Dead and paralyzed actors underwater will float to the surface,
-        // if the CharacterController tells us to do so
-        if (actor.mMovement.z() > 0 && actor.mInert && rules.inWater(actor.mPosition.z()))
-        {
-            velocity = osg::Vec3f(0, 0, 1) * 25;
-        }
-        else if (rules.isCarried(actor.mPosition.z()))
-        {
-            velocity = (osg::Quat(actor.mRotation.x(), osg::Vec3f(-1, 0, 0))
-                           * osg::Quat(actor.mRotation.y(), osg::Vec3f(0, 0, -1)))
-                * actor.mMovement;
-        }
-        else
-        {
-            velocity = (osg::Quat(actor.mRotation.y(), osg::Vec3f(0, 0, -1))) * actor.mMovement;
+        const Footing footing = findFooting(state, tracer, actor, rules, physicsSystem);
+        updateInertia(actor, rules, footing, state.mPosition.z(), time);
 
-            if ((velocity.z() > 0.f && actor.mIsOnGround && !actor.mIsOnSlope)
-                || (velocity.z() > 0.f && velocity.z() + actor.mInertia.z() <= -velocity.z() && actor.mIsOnSlope))
-                actor.mInertia = velocity;
-            else if (!actor.mIsOnGround || actor.mIsOnSlope)
-                velocity = velocity + actor.mInertia;
-        }
+        actor.mIsOnGround = footing.mOnGround;
+        actor.mIsOnSlope = footing.mOnSlope;
 
-        // Now that we have the effective movement vector, apply wind forces to it
-        if (worldData.mIsInStorm && velocity.length() > 0)
-        {
-            const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
-            const float fStromWalkMult = store.get<ESM::GameSetting>().find("fStromWalkMult")->mValue.getFloat();
-            const float angleCos = worldData.mStormDirection * velocity / velocity.length();
-            velocity *= 1.f + fStromWalkMult * angleCos;
-        }
-
-        Stepper stepper(physicsSystem, actor.mPhysicsBody);
-        osg::Vec3f origVelocity = velocity;
-        osg::Vec3f newPosition = actor.mPosition;
-        /*
-         * A loop to find newPosition using tracer, if successful different from the starting position.
-         * nextpos is the local variable used to find potential newPosition, using velocity and remainingTime
-         * The initial velocity was set earlier (see above).
-         */
-        float remainingTime = time;
-
-        int numTimesSlid = 0;
-        osg::Vec3f lastSlideNormal(0, 0, 1);
-        osg::Vec3f lastSlideNormalFallback(0, 0, 1);
-        bool forceGroundTest = false;
-
-        for (int iterations = 0; iterations < sMaxIterations && remainingTime > 0.0001f; ++iterations)
-        {
-            osg::Vec3f nextpos = newPosition + velocity * remainingTime;
-            bool underwater = rules.inWater(newPosition.z());
-
-            // If not able to fly, don't allow to swim up into the air
-            if (rules.wouldSwimOutOfWater(newPosition.z(), nextpos.z()))
-            {
-                const osg::Vec3f down(0, 0, -1);
-                velocity = reject(velocity, down);
-                // NOTE: remainingTime is unchanged before the loop continues
-                continue; // velocity updated, calculate nextpos again
-            }
-
-            if ((newPosition - nextpos).length2() > 0.0001)
-            {
-                // trace to where character would go if there were no obstructions
-                tracer.doTrace(
-                    actor.mPhysicsBody, newPosition, nextpos, physicsSystem, collisionMask, actor.mIsOnGround);
-
-                // check for obstructions
-                if (tracer.mFraction >= 1.0f)
-                {
-                    newPosition = tracer.mEndPos; // ok to move, so set newPosition
-                    break;
-                }
-            }
-            else
-            {
-                // The current position and next position are nearly the same, so just exit.
-                // Since we aren't performing any collision detection, we want to reject the next
-                // position, so that we don't slowly move inside another object.
-                break;
-            }
-
-            bool seenGround = !rules.isFlying() && !underwater
-                && ((actor.mIsOnGround && !actor.mIsOnSlope) || isWalkableSlope(tracer.mPlaneNormal));
-
-            // We hit something. Check if we can step up.
-            float hitHeight = tracer.mHitPoint.z() - tracer.mEndPos.z() + actor.mHalfExtentsZ;
-            osg::Vec3f oldPosition = newPosition;
-            bool usedStepLogic = false;
-
-            // Push dynamic objects when we collide with them
-            if (!tracer.mHitBodyID.IsInvalid() && isDynamicObjectLayer(tracer.mHitObjectLayer))
-                pushDynamicObject(tracer.mHitBodyID, velocity, physicsSystem);
-
-            // Check if we hit an actor (use layer since we only have BodyID now)
-            bool hitActor = (tracer.mHitObjectLayer == Layers::ACTOR);
-            if (!hitActor)
-            {
-                if (hitHeight < Constants::sStepSizeUp)
-                {
-                    // Try to step up onto it.
-                    // NOTE: this modifies newPosition and velocity on its own if successful
-                    usedStepLogic = stepper.step(
-                        newPosition, velocity, remainingTime, seenGround, iterations == 0, collisionMask);
-                }
-
-                if (tracer.mHitObjectLayer != Layers::WATER && tracer.mHitObjectLayer != Layers::DYNAMIC_WORLD)
-                {
-                    // For static objects, we need to record script collisions
-                    JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), tracer.mHitBodyID);
-                    if (lock.Succeeded())
-                    {
-                        const JPH::Body& body = lock.GetBody();
-                        // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
-                        uintptr_t userData = body.GetUserData();
-                        if (userData != 0)
-                        {
-                            Object* hitObject = Misc::Convert::toPointerFromUserData<Object>(userData);
-                            if (hitObject != nullptr)
-                            {
-                                hitObject->addCollision(
-                                    actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
-                            }
-                        }
-                    }
-                }
-            }
-            if (usedStepLogic)
-            {
-                if (actor.mIsAquatic && newPosition.z() + actor.mHalfExtentsZ > actor.mWaterlevel)
-                    newPosition = oldPosition;
-                else if (rules.walks(actor.mPosition.z()))
-                    forceGroundTest = true;
-            }
-            else
-            {
-                // Can't step up, so slide against what we ran into
-                remainingTime *= (1.0f - tracer.mFraction);
-
-                auto planeNormal = tracer.mPlaneNormal;
-                // need to know the unadjusted normal to handle certain types of seams properly
-                const auto origPlaneNormal = planeNormal;
-
-                // If we touched the ground this frame, and whatever we ran into is a wall of some sort,
-                // pretend that its collision normal is pointing horizontally
-                // (fixes snagging on slightly downward-facing walls, and crawling up the bases of very steep walls
-                // because of the collision margin)
-                if (seenGround && !isWalkableSlope(planeNormal) && planeNormal.z() != 0)
-                {
-                    planeNormal.z() = 0;
-                    planeNormal.normalize();
-                }
-
-                // Move up to what we ran into (with a bit of a collision margin)
-                if ((newPosition - tracer.mEndPos).length2() > sCollisionMargin * sCollisionMargin)
-                {
-                    auto direction = velocity;
-                    direction.normalize();
-                    newPosition = tracer.mEndPos;
-                    newPosition -= direction * sCollisionMargin;
-                }
-
-                osg::Vec3f newVelocity = (velocity * planeNormal <= 0.0) ? reject(velocity, planeNormal) : velocity;
-                bool usedSeamLogic = false;
-
-                // check for the current and previous collision planes forming an acute angle; slide along the seam if
-                // they do for this, we want to use the original plane normal, or else certain types of geometry will
-                // snag
-                if (numTimesSlid > 0)
-                {
-                    auto dotA = lastSlideNormal * origPlaneNormal;
-                    auto dotB = lastSlideNormalFallback * origPlaneNormal;
-                    if (numTimesSlid <= 1) // ignore fallback normal if this is only the first or second slide
-                        dotB = 1.0;
-                    if (dotA <= 0.0 || dotB <= 0.0)
-                    {
-                        osg::Vec3f bestNormal = lastSlideNormal;
-                        // use previous-to-previous collision plane if it's acute with current plane but actual previous
-                        // plane isn't
-                        if (dotB < dotA)
-                        {
-                            bestNormal = lastSlideNormalFallback;
-                            lastSlideNormal = lastSlideNormalFallback;
-                        }
-
-                        auto constraintVector = bestNormal ^ origPlaneNormal; // cross product
-                        if (constraintVector.length2() > 0) // only if it's not zero length
-                        {
-                            constraintVector.normalize();
-                            newVelocity = project(velocity, constraintVector);
-
-                            // version of surface rejection for acute crevices/seams
-                            auto averageNormal = bestNormal + origPlaneNormal;
-                            averageNormal.normalize();
-                            tracer.doTrace(actor.mPhysicsBody, newPosition,
-                                newPosition + averageNormal * (sCollisionMargin * 2.0), physicsSystem, collisionMask);
-                            newPosition = (newPosition + tracer.mEndPos) / 2.0;
-
-                            usedSeamLogic = true;
-                        }
-                    }
-                }
-                // otherwise just keep the normal vector rejection
-
-                // move away from the collision plane slightly, if possible
-                // this reduces getting stuck in some concave geometry, like the gaps above the railings in some
-                // ald'ruhn buildings this is different from the normal collision margin, because the normal collision
-                // margin is along the movement path, but this is along the collision normal
-                if (!usedSeamLogic)
-                {
-                    tracer.doTrace(actor.mPhysicsBody, newPosition,
-                        newPosition + planeNormal * (sCollisionMargin * 2.0), physicsSystem, collisionMask);
-                    newPosition = (newPosition + tracer.mEndPos) / 2.0;
-                }
-
-                // short circuit if we went backwards, but only if it was mostly horizontal and we're on the ground
-                if (seenGround && newVelocity * origVelocity <= 0.0f)
-                {
-                    auto perpendicular = newVelocity ^ origVelocity;
-                    if (perpendicular.length2() > 0.0f)
-                    {
-                        perpendicular.normalize();
-                        if (std::abs(perpendicular.z()) > 0.7071f)
-                            break;
-                    }
-                }
-
-                // Do not allow sliding up steep slopes if there is gravity.
-                // The purpose of this is to prevent air control from letting you slide up tall, unwalkable slopes.
-                // For that purpose, it is not necessary to do it when trying to slide along acute seams/crevices (i.e.
-                // usedSeamLogic) and doing so would actually break air control in some situations where vanilla allows
-                // air control. Vanilla actually allows you to slide up slopes as long as you're in the "walking"
-                // animation, which can be true even in the air, so allowing this for seams isn't a compatibility break.
-                if (rules.walks(newPosition.z()) && !isWalkableSlope(planeNormal) && !usedSeamLogic)
-                    newVelocity.z() = std::min(newVelocity.z(), velocity.z());
-
-                numTimesSlid += 1;
-                lastSlideNormalFallback = lastSlideNormal;
-                lastSlideNormal = origPlaneNormal;
-                velocity = newVelocity;
-            }
-        }
-
-        bool isOnGround = false;
-        bool isOnSlope = false;
-        if (forceGroundTest || (actor.mInertia.z() <= 0.f && rules.outOfWater(newPosition.z())))
-        {
-            auto dropDistance = 2 * sGroundOffset + (actor.mIsOnGround ? sStepSizeDown : 0);
-            osg::Vec3f to = newPosition - osg::Vec3f(0, 0, dropDistance);
-            tracer.doTrace(actor.mPhysicsBody, newPosition, to, physicsSystem, collisionMask, actor.mIsOnGround);
-            if (tracer.mFraction < 1.0f)
-            {
-                // Check if we hit an actor using the layer
-                bool groundIsActor = (tracer.mHitObjectLayer == Layers::ACTOR);
-                if (!groundIsActor)
-                {
-                    isOnGround = true;
-                    isOnSlope = !isWalkableSlope(tracer.mPlaneNormal);
-                    if (!actor.mFlying)
-                        actor.mStandingOn = tracer.mHitBodyID;
-
-                    if (tracer.mHitObjectLayer == Layers::WATER)
-                        actor.mWalkingOnWater = true;
-                    if (!actor.mFlying && !isOnSlope)
-                    {
-                        if (tracer.mFraction * dropDistance > sGroundOffset)
-                            newPosition.z() = tracer.mEndPos.z() + sGroundOffset;
-                        else
-                        {
-                            newPosition.z() = tracer.mEndPos.z();
-                            tracer.doTrace(actor.mPhysicsBody, newPosition,
-                                newPosition + osg::Vec3f(0, 0, 2 * sGroundOffset), physicsSystem, collisionMask);
-                            newPosition = (newPosition + tracer.mEndPos) / 2.0;
-                        }
-                    }
-                }
-                else
-                {
-                    // Vanilla allows actors to float on top of other actors. Do not push them off.
-                    if (!actor.mFlying && isWalkableSlope(tracer.mPlaneNormal)
-                        && tracer.mEndPos.z() + sGroundOffset <= newPosition.z())
-                        newPosition.z() = tracer.mEndPos.z() + sGroundOffset;
-
-                    isOnGround = false;
-                }
-            }
-            // forcibly treat stuck actors as if they're on flat ground because buggy collisions when inside of things
-            // can/will break ground detection
-            if (actor.mStuckFrames > 0)
-            {
-                isOnGround = true;
-                isOnSlope = false;
-            }
-        }
-
-        if ((isOnGround && !isOnSlope) || rules.isCarried(newPosition.z()))
-            actor.mInertia = osg::Vec3f(0.f, 0.f, 0.f);
-        else
-        {
-            actor.mInertia.z() -= time * Constants::GravityUnits;
-            if (actor.mInertia.z() < 0)
-                actor.mInertia.z() *= actor.mSlowFall;
-            actor.mInertia.z() = std::max(actor.mInertia.z(), Constants::MaxFallSpeed);
-            if (actor.mSlowFall < 1.f)
-            {
-                actor.mInertia.x() *= actor.mSlowFall;
-                actor.mInertia.y() *= actor.mSlowFall;
-            }
-        }
-
-        actor.mIsOnGround = isOnGround;
-        actor.mIsOnSlope = isOnSlope;
-
-        actor.mPosition = newPosition;
+        actor.mPosition = state.mPosition;
         // remove what was added earlier in compensating for doTrace not taking interior transformation into account
         actor.mPosition.z() -= actor.mHalfExtentsZ; // vanilla-accurate
     }
