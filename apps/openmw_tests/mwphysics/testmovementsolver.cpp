@@ -361,7 +361,7 @@ osg::Geode {
                     throw std::runtime_error("The test actor did not get the shape this test is for");
                 params.mPhysicsBody = actor->getPhysicsBody();
                 params.mCollisionMask |= actor->getCollisionMask();
-                params.mHalfExtentsZ = actor->getHalfExtents().z();
+                params.mStance = actor->getStance();
                 ActorFrameData data(params);
                 data.mPosition = place;
                 return data;
@@ -972,6 +972,26 @@ osg::Geode {
 
             EXPECT_TRUE(data.mPushes.empty());
             EXPECT_TRUE(data.mScriptedCollisions.empty());
+        }
+
+        TEST(ActorStanceTest, convertsBetweenTheFeetAndTheMiddleOfTheShape)
+        {
+            const ActorStance stance(64);
+            EXPECT_EQ(stance.halfHeight(), 64);
+            EXPECT_EQ(stance.centreOffset(), osg::Vec3f(0, 0, 64));
+            EXPECT_EQ(stance.centreFromFeet(10), 74);
+            EXPECT_EQ(stance.feetFromCentre(74), 10);
+            EXPECT_EQ(stance.topFromCentre(74), 138);
+            // A point 30 units up, for an actor whose feet are at 10
+            EXPECT_EQ(stance.heightAboveFeet(30, 74), 20);
+        }
+
+        TEST_P(MovementSolverTest, actorReportsTheHeightOfItsShape)
+        {
+            const Actor* const actor = addActor(*mRef, osg::Vec3f(0, 0, 1));
+            ASSERT_NE(actor, nullptr);
+            // Every test actor is 128 units tall
+            EXPECT_EQ(actor->getStance().halfHeight(), 64);
         }
 
         INSTANTIATE_TEST_SUITE_P(Shapes, MovementSolverTest,

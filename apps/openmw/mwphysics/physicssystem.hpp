@@ -27,6 +27,7 @@
 #include "joltlisteners.hpp"
 #include "object.hpp"
 #include "raycasting.hpp"
+#include "stance.hpp"
 
 namespace JPH
 {
@@ -87,7 +88,7 @@ namespace MWPhysics
     {
         JPH::BodyID mPhysicsBody;
         JPH::ObjectLayer mCollisionMask = 0;
-        float mHalfExtentsZ = 0.f;
+        ActorStance mStance{ 0.f };
         float mWaterlevel = 0.f;
         float mSwimLevel = 0.f;
         float mSlowFall = 1.f;
@@ -126,7 +127,7 @@ namespace MWPhysics
         osg::Vec3f mMovement;
         osg::Vec3f mLastStuckPosition;
         const float mWaterlevel;
-        const float mHalfExtentsZ;
+        const ActorStance mStance;
         float mOldHeight;
         unsigned int mStuckFrames;
         const bool mFlying;

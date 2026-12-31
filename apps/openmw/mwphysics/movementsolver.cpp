@@ -68,7 +68,7 @@ namespace MWPhysics
         public:
             explicit MovementRules(const ActorFrameData& actor)
                 : mFlying(actor.mFlying)
-                , mSwimLevel(actor.mSwimLevel + actor.mHalfExtentsZ)
+                , mSwimLevel(actor.mStance.centreFromFeet(actor.mSwimLevel))
             {
             }
 
@@ -342,7 +342,7 @@ namespace MWPhysics
                     && ((actor.mIsOnGround && !actor.mIsOnSlope) || isWalkableSlope(tracer.mPlaneNormal));
 
                 // We hit something. Check if we can step up.
-                float hitHeight = tracer.mHitPoint.z() - tracer.mEndPos.z() + actor.mHalfExtentsZ;
+                float hitHeight = actor.mStance.heightAboveFeet(tracer.mHitPoint.z(), tracer.mEndPos.z());
                 osg::Vec3f oldPosition = state.mPosition;
                 bool usedStepLogic = false;
 
@@ -368,7 +368,7 @@ namespace MWPhysics
                 }
                 if (usedStepLogic)
                 {
-                    if (actor.mIsAquatic && state.mPosition.z() + actor.mHalfExtentsZ > actor.mWaterlevel)
+                    if (actor.mIsAquatic && actor.mStance.topFromCentre(state.mPosition.z()) > actor.mWaterlevel)
                         state.mPosition = oldPosition;
                     else if (rules.walks(actor.mPosition.z()))
                         state.mForceGroundTest = true;
@@ -532,12 +532,9 @@ namespace MWPhysics
             return;
         }
 
-        // Adjust for collision mesh offset relative to actor's "location"
-        // (doTrace doesn't take local/interior collision shape translation into account, so we have to do it on our
-        // own) for compatibility with vanilla assets, we have to derive this from the vertical half extent instead of
-        // from internal hull translation if not for this hack, the "correct" collision hull position would be
-        // physicActor->getScaledMeshTranslation()
-        actor.mPosition.z() += actor.mHalfExtentsZ; // vanilla-accurate
+        // From here on the actor's position is the middle of its shape: doTrace doesn't take the shape's own
+        // translation into account. ActorStance says why the half height is used for this.
+        actor.mPosition.z() = actor.mStance.centreFromFeet(actor.mPosition.z());
 
         const MovementRules rules(actor);
         ActorTracer tracer;
@@ -556,8 +553,8 @@ namespace MWPhysics
         actor.mIsOnSlope = footing.mOnSlope;
 
         actor.mPosition = state.mPosition;
-        // remove what was added earlier in compensating for doTrace not taking interior transformation into account
-        actor.mPosition.z() -= actor.mHalfExtentsZ; // vanilla-accurate
+        // and back to the actor's feet
+        actor.mPosition.z() = actor.mStance.feetFromCentre(actor.mPosition.z());
     }
 
     void MovementSolver::applyContacts(ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem)
@@ -598,10 +595,8 @@ namespace MWPhysics
             }
         }
 
-        // use vanilla-accurate collision hull position hack (do same hitbox offset hack as movement solver)
-        // if vanilla compatibility didn't matter, the "correct" collision hull position would be
-        // physicActor->getScaledMeshTranslation()
-        const auto verticalHalfExtent = osg::Vec3f(0.0f, 0.0f, actor.mHalfExtentsZ);
+        // the middle of the shape is found as the movement solver finds it, see ActorStance
+        const auto verticalHalfExtent = actor.mStance.centreOffset();
 
         // use a 3d approximation of the movement vector to better judge player intent
         auto velocity = (osg::Quat(actor.mRotation.x(), osg::Vec3f(-1, 0, 0))

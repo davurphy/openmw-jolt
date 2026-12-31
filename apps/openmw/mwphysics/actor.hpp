@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "ptrholder.hpp"
+#include "stance.hpp"
 
 #include <components/detournavigator/collisionshapetype.hpp>
 
@@ -75,6 +76,9 @@ namespace MWPhysics
          * Returns the half extents of the collision body (scaled according to collision scale)
          */
         osg::Vec3f getHalfExtents() const;
+
+        /// The size of the collision body as the movement solver needs to know it
+        ActorStance getStance() const { return ActorStance(getHalfExtents().z()); }
 
         /**
          * Returns the half extents of the collision body (not scaled)

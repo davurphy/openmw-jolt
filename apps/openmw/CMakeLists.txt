@@ -89,7 +89,7 @@ add_openmw_dir (mwworld
 add_openmw_dir (mwphysics
     physicssystem trace actor object heightfield stepper movementsolver projectile actorconvexcallback raycasting
     mtphysics water debugdrawer joltcallbacks joltfilters joltlayers joltlisteners ptrholder constants
-    collisionshapeconfig dynamicobject ragdollbuilder ragdollwrapper skeletonmapper
+    collisionshapeconfig dynamicobject ragdollbuilder ragdollwrapper skeletonmapper stance
     )
 
 add_openmw_dir (mwclass
