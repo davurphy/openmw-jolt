@@ -10,12 +10,7 @@
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 
 #include <components/debug/debuglog.hpp>
-#include <components/esm3/loadgmst.hpp>
 #include <components/misc/convert.hpp>
-
-#include "../mwbase/environment.hpp"
-
-#include "../mwworld/esmstore.hpp"
 
 #include "actor.hpp"
 #include "constants.hpp"
@@ -156,34 +151,28 @@ namespace MWPhysics
             // Now that we have the effective movement vector, apply wind forces to it
             if (worldData.mIsInStorm && velocity.length() > 0)
             {
-                const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
-                const float fStromWalkMult = store.get<ESM::GameSetting>().find("fStromWalkMult")->mValue.getFloat();
                 const float angleCos = worldData.mStormDirection * velocity / velocity.length();
-                velocity *= 1.f + fStromWalkMult * angleCos;
+                velocity *= 1.f + worldData.mStormWalkMult * angleCos;
             }
         }
 
         // Tells the scripts of a static object that an actor walked into it
         void recordScriptedCollision(
-            const ActorTracer& tracer, const ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem)
+            JPH::BodyID hitBodyID, const ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem)
         {
-            if (tracer.mHitObjectLayer != Layers::WATER && tracer.mHitObjectLayer != Layers::DYNAMIC_WORLD)
+            JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), hitBodyID);
+            if (lock.Succeeded())
             {
-                // For static objects, we need to record script collisions
-                JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), tracer.mHitBodyID);
-                if (lock.Succeeded())
+                const JPH::Body& body = lock.GetBody();
+                // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
+                uintptr_t userData = body.GetUserData();
+                if (userData != 0)
                 {
-                    const JPH::Body& body = lock.GetBody();
-                    // Check UserData is non-zero before converting (it's set to 0 when object is being destroyed)
-                    uintptr_t userData = body.GetUserData();
-                    if (userData != 0)
+                    Object* hitObject = Misc::Convert::toPointerFromUserData<Object>(userData);
+                    if (hitObject != nullptr)
                     {
-                        Object* hitObject = Misc::Convert::toPointerFromUserData<Object>(userData);
-                        if (hitObject != nullptr)
-                        {
-                            hitObject->addCollision(
-                                actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
-                        }
+                        hitObject->addCollision(
+                            actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
                     }
                 }
             }
@@ -357,9 +346,9 @@ namespace MWPhysics
                 osg::Vec3f oldPosition = state.mPosition;
                 bool usedStepLogic = false;
 
-                // Push dynamic objects when we collide with them
+                // Dynamic objects are pushed when we collide with them
                 if (!tracer.mHitBodyID.IsInvalid() && isDynamicObjectLayer(tracer.mHitObjectLayer))
-                    pushDynamicObject(tracer.mHitBodyID, state.mVelocity, physicsSystem);
+                    actor.mPushes.push_back(ActorPush{ tracer.mHitBodyID, state.mVelocity });
 
                 // Check if we hit an actor (use layer since we only have BodyID now)
                 bool hitActor = (tracer.mHitObjectLayer == Layers::ACTOR);
@@ -373,7 +362,9 @@ namespace MWPhysics
                             iterations == 0, collisionMask);
                     }
 
-                    recordScriptedCollision(tracer, actor, physicsSystem);
+                    // For static objects, we need to record script collisions
+                    if (tracer.mHitObjectLayer != Layers::WATER && tracer.mHitObjectLayer != Layers::DYNAMIC_WORLD)
+                        actor.mScriptedCollisions.push_back(tracer.mHitBodyID);
                 }
                 if (usedStepLogic)
                 {
@@ -530,6 +521,8 @@ namespace MWPhysics
     {
         // Reset per-frame data
         actor.mWalkingOnWater = false;
+        actor.mPushes.clear();
+        actor.mScriptedCollisions.clear();
         // Anything to collide with?
         if (actor.mSkipCollisionDetection)
         {
@@ -565,6 +558,16 @@ namespace MWPhysics
         actor.mPosition = state.mPosition;
         // remove what was added earlier in compensating for doTrace not taking interior transformation into account
         actor.mPosition.z() -= actor.mHalfExtentsZ; // vanilla-accurate
+    }
+
+    void MovementSolver::applyContacts(ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem)
+    {
+        for (const ActorPush& push : actor.mPushes)
+            pushDynamicObject(push.mBody, push.mVelocity, physicsSystem);
+        for (const JPH::BodyID body : actor.mScriptedCollisions)
+            recordScriptedCollision(body, actor, physicsSystem);
+        actor.mPushes.clear();
+        actor.mScriptedCollisions.clear();
     }
 
     JPH::Vec3 addMarginToDelta(JPH::Vec3 delta)

@@ -10,6 +10,7 @@
 #include <span>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyID.h>
@@ -100,6 +101,13 @@ namespace MWPhysics
         bool mIsPlayer = false;
     };
 
+    /// A movable item that an actor walked into, and the velocity the actor had at that moment
+    struct ActorPush
+    {
+        JPH::BodyID mBody;
+        osg::Vec3f mVelocity;
+    };
+
     struct ActorFrameData
     {
         ActorFrameData(Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer);
@@ -128,14 +136,20 @@ namespace MWPhysics
         const bool mSkipCollisionDetection;
         const bool mIsPlayer;
         JPH::ObjectLayer mCollisionMask;
+        /// What the actor ran into in the last step, in the order in which it happened. The movement solver only notes
+        /// it here; MovementSolver::applyContacts acts on it.
+        std::vector<ActorPush> mPushes;
+        std::vector<JPH::BodyID> mScriptedCollisions;
     };
 
     struct WorldFrameData
     {
         WorldFrameData();
-        WorldFrameData(bool isInStorm, const osg::Vec3f& stormDirection);
+        WorldFrameData(bool isInStorm, const osg::Vec3f& stormDirection, float stormWalkMult);
         bool mIsInStorm;
         osg::Vec3f mStormDirection;
+        /// The game setting fStromWalkMult while there is a storm
+        float mStormWalkMult;
     };
 
     template <class Ptr, class FrameData>

@@ -45,8 +45,12 @@ namespace MWPhysics
     public:
         static osg::Vec3f traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, Actor* actor,
             JPH::PhysicsSystem* collisionWorld, float maxHeight);
+        /// Works out where the actor is after a step. It changes nothing but \a actor: the items the actor pushed and
+        /// the objects it walked into are noted there.
         static void move(ActorFrameData& actor, float time, const JPH::PhysicsSystem* physicsSystem,
             const WorldFrameData& worldData);
+        /// Pushes the items and tells the scripts of the objects that move() noted, and clears the notes
+        static void applyContacts(ActorFrameData& actor, const JPH::PhysicsSystem* physicsSystem);
         static void unstuck(ActorFrameData& actor, JPH::PhysicsSystem* physicsSystem);
     };
 }

@@ -229,6 +229,8 @@ namespace
             {
                 assert(mWorldFrameData != nullptr);
                 MWPhysics::MovementSolver::move(sim.second, mPhysicsDt, mPhysicsSystem, *mWorldFrameData);
+                // Still in the job that moved the actor, as it was while the solver did this itself
+                MWPhysics::MovementSolver::applyContacts(sim.second, mPhysicsSystem);
             }
         };
 

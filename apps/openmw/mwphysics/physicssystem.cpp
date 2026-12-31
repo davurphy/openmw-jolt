@@ -1806,12 +1806,19 @@ namespace MWPhysics
     WorldFrameData::WorldFrameData()
         : mIsInStorm(MWBase::Environment::get().getWorld()->isInStorm())
         , mStormDirection(MWBase::Environment::get().getWorld()->getStormDirection())
+        , mStormWalkMult(mIsInStorm ? MWBase::Environment::get()
+                                          .getESMStore()
+                                          ->get<ESM::GameSetting>()
+                                          .find("fStromWalkMult")
+                                          ->mValue.getFloat()
+                                    : 0.f)
     {
     }
 
-    WorldFrameData::WorldFrameData(bool isInStorm, const osg::Vec3f& stormDirection)
+    WorldFrameData::WorldFrameData(bool isInStorm, const osg::Vec3f& stormDirection, float stormWalkMult)
         : mIsInStorm(isInStorm)
         , mStormDirection(stormDirection)
+        , mStormWalkMult(stormWalkMult)
     {
     }
 

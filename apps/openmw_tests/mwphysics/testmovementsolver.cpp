@@ -13,7 +13,6 @@
 #include "apps/openmw/mwworld/registeredclass.hpp"
 #include "apps/openmw/mwworld/worldimp.hpp"
 
-#include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadprob.hpp>
 #include <components/esm3/loadstat.hpp>
 #include <components/misc/constants.hpp>
@@ -237,7 +236,7 @@ osg::Geode {
             std::unique_ptr<PhysicsSystem> mPhysics;
             std::vector<JPH::BodyID> mBodies;
             std::vector<Sample> mTrace;
-            WorldFrameData mCalm{ false, osg::Vec3f(0, 1, 0) };
+            WorldFrameData mCalm{ false, osg::Vec3f(0, 1, 0), 0.f };
 
             void SetUp() override
             {
@@ -376,6 +375,13 @@ osg::Geode {
             // One physics step for the actor under test, in the order the game uses
             void step(ActorFrameData& data, const WorldFrameData& world)
             {
+                stepWithoutContacts(data, world);
+                MovementSolver::applyContacts(data, mPhysics->getJoltSystem());
+            }
+
+            // The same without acting on what the actor ran into
+            void stepWithoutContacts(ActorFrameData& data, const WorldFrameData& world)
+            {
                 JPH::PhysicsSystem* const jolt = mPhysics->getJoltSystem();
                 MovementSolver::unstuck(data, jolt);
                 MovementSolver::move(data, sStep, jolt, world);
@@ -409,15 +415,6 @@ osg::Geode {
                 if (mTrace.size() < 2)
                     return 0;
                 return (mTrace[mTrace.size() - 1].mPosition - mTrace[mTrace.size() - 2].mPosition).length();
-            }
-
-            void addGameSetting(std::string_view id, float value)
-            {
-                ESM::GameSetting setting;
-                setting.blank();
-                setting.mId = ESM::RefId::stringRefId(id);
-                setting.mValue = ESM::Variant(value);
-                mStore.insertStatic(setting);
             }
         };
 
@@ -798,11 +795,10 @@ osg::Geode {
 
         TEST_P(MovementSolverTest, stormSlowsAnActorThatWalksAgainstIt)
         {
-            addGameSetting("fStromWalkMult", 0.25f);
             addScene({ ground() });
             ActorFrameData data = start(osg::Vec3f(0, 0, 1));
             settle(data);
-            const WorldFrameData storm(true, osg::Vec3f(0, -1, 0));
+            const WorldFrameData storm(true, osg::Vec3f(0, -1, 0), 0.25f);
             data.mMovement = forward(100);
             for (int i = 0; i < 60; ++i)
                 step(data, storm);
@@ -917,6 +913,65 @@ osg::Geode {
 
             EXPECT_LE(data.mPosition.y(), 100 - halfDepth() + 0.05f);
             EXPECT_NEAR(data.mPosition.z(), 10, 0.5f);
+        }
+
+        TEST_P(MovementSolverTest, solverOnlyNotesTheObjectAnActorWalkedInto)
+        {
+            addScene({ ground() });
+            const MWWorld::Ptr wall = object(osg::Vec3f(0, 100, 0));
+            mPhysics->addObject(wall, sWallMesh, {});
+            ASSERT_NE(mPhysics->getObject(wall), nullptr);
+            ActorFrameData data = start(osg::Vec3f(0, 0, 1));
+            settle(data);
+            data.mMovement = forward(100);
+            for (int i = 0; i < 120; ++i)
+                stepWithoutContacts(data, mCalm);
+
+            EXPECT_FALSE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Actor));
+            ASSERT_FALSE(data.mScriptedCollisions.empty());
+            EXPECT_EQ(data.mScriptedCollisions.front(), mPhysics->getObject(wall)->getPhysicsBody());
+            EXPECT_TRUE(data.mPushes.empty());
+
+            MovementSolver::applyContacts(data, mPhysics->getJoltSystem());
+            EXPECT_TRUE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Actor));
+            EXPECT_TRUE(data.mScriptedCollisions.empty());
+        }
+
+        TEST_P(MovementSolverTest, solverOnlyNotesTheItemAnActorPushed)
+        {
+            addScene({ ground() });
+            const MWWorld::Ptr itemPtr = object(osg::Vec3f(0, 100, 1));
+            mPhysics->addDynamicObject(itemPtr, sItemMesh, {}, 5.f);
+            const DynamicObject* const item = mPhysics->getDynamicObject(itemPtr);
+            ASSERT_NE(item, nullptr);
+            ActorFrameData data = start(osg::Vec3f(0, 0, 1));
+            settle(data);
+            data.mMovement = forward(100);
+            for (int i = 0; i < 120; ++i)
+                stepWithoutContacts(data, mCalm);
+
+            EXPECT_EQ(item->getLinearVelocity(), osg::Vec3f());
+            ASSERT_FALSE(data.mPushes.empty());
+            EXPECT_EQ(data.mPushes.front().mBody, item->getPhysicsBody());
+            EXPECT_NEAR(data.mPushes.front().mVelocity.y(), 100, 0.01f);
+            EXPECT_TRUE(data.mScriptedCollisions.empty());
+
+            MovementSolver::applyContacts(data, mPhysics->getJoltSystem());
+            EXPECT_GT(item->getLinearVelocity().y(), 50);
+            EXPECT_TRUE(data.mPushes.empty());
+        }
+
+        TEST_P(MovementSolverTest, actorThatMovesFreelyHasNothingNoted)
+        {
+            addScene({ ground() });
+            ActorFrameData data = start(osg::Vec3f(0, 0, 1));
+            settle(data);
+            data.mMovement = forward(100);
+            for (int i = 0; i < 60; ++i)
+                stepWithoutContacts(data, mCalm);
+
+            EXPECT_TRUE(data.mPushes.empty());
+            EXPECT_TRUE(data.mScriptedCollisions.empty());
         }
 
         INSTANTIATE_TEST_SUITE_P(Shapes, MovementSolverTest,
