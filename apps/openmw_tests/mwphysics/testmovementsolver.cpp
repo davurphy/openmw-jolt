@@ -1,9 +1,12 @@
 #include "apps/openmw/mwbase/environment.hpp"
+#include "apps/openmw/mwclass/static.hpp"
 #include "apps/openmw/mwmechanics/creaturestats.hpp"
 #include "apps/openmw/mwphysics/actor.hpp"
 #include "apps/openmw/mwphysics/constants.hpp"
+#include "apps/openmw/mwphysics/dynamicobject.hpp"
 #include "apps/openmw/mwphysics/joltlayers.hpp"
 #include "apps/openmw/mwphysics/movementsolver.hpp"
+#include "apps/openmw/mwphysics/object.hpp"
 #include "apps/openmw/mwphysics/physicssystem.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
 #include "apps/openmw/mwworld/livecellref.hpp"
@@ -12,6 +15,7 @@
 
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadprob.hpp>
+#include <components/esm3/loadstat.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -48,6 +52,8 @@ namespace MWPhysics
     {
         constexpr VFS::Path::NormalizedView sSquareMesh("solversquare.osgt");
         constexpr VFS::Path::NormalizedView sLongMesh("solverlong.osgt");
+        constexpr VFS::Path::NormalizedView sWallMesh("solverwall.osgt");
+        constexpr VFS::Path::NormalizedView sItemMesh("solveritem.osgt");
 
         constexpr float sStep = 1.f / 60.f;
         constexpr float sNoWater = -100000.f;
@@ -194,6 +200,38 @@ osg::Geode {
     } }
 }
 )" };
+            // A wall of one triangle, 600 units wide and high, that faces the way the actor comes from
+            TestingOpenMW::VFSTestFile mWallFile{ R"(#Ascii Scene
+#Version 161
+#Generator OpenMW 1.0
+osg::Geode {
+    UniqueID 1
+    Name "Collision"
+    NodeMask 0
+    Drawables 1 { osg::Geometry {
+        UniqueID 2
+        PrimitiveSetList 1 { osg::DrawArrays { UniqueID 3 Mode TRIANGLES First 0 Count 3 } }
+        VertexArray TRUE { osg::Vec3Array { UniqueID 4 Binding BIND_PER_VERTEX vector 3 { -300 0 0 300 0 0 0 0 600 } } }
+    } }
+}
+)" };
+            // An item of 20 by 20 by 40 units
+            TestingOpenMW::VFSTestFile mItemFile{ R"(#Ascii Scene
+#Version 161
+#Generator OpenMW 1.0
+osg::Geode {
+    UniqueID 1
+    Name "Collision"
+    NodeMask 0
+    Drawables 1 { osg::Geometry {
+        UniqueID 2
+        PrimitiveSetList 1 { osg::DrawArrays { UniqueID 3 Mode TRIANGLES First 0 Count 3 } }
+        VertexArray TRUE { osg::Vec3Array { UniqueID 4 Binding BIND_PER_VERTEX vector 3 { -10 -10 0 10 -10 0 0 10 40 } } }
+    } }
+}
+)" };
+            ESM::Static mObjectBase;
+            std::unique_ptr<MWWorld::LiveCellRef<ESM::Static>> mObjectRef;
             std::unique_ptr<VFS::Manager> mVFS;
             std::unique_ptr<Resource::ResourceSystem> mResources;
             std::unique_ptr<PhysicsSystem> mPhysics;
@@ -213,7 +251,11 @@ osg::Geode {
                 cellRef.blank();
                 mRef = std::make_unique<MWWorld::LiveCellRef<ESM::Probe>>(cellRef, &mBase);
                 mOtherRef = std::make_unique<MWWorld::LiveCellRef<ESM::Probe>>(cellRef, &mBase);
-                mVFS = TestingOpenMW::createTestVFS({ { sSquareMesh, &mSquareFile }, { sLongMesh, &mLongFile } });
+                MWClass::Static::registerSelf();
+                mObjectBase.blank();
+                mObjectRef = std::make_unique<MWWorld::LiveCellRef<ESM::Static>>(cellRef, &mObjectBase);
+                mVFS = TestingOpenMW::createTestVFS({ { sSquareMesh, &mSquareFile }, { sLongMesh, &mLongFile },
+                    { sWallMesh, &mWallFile }, { sItemMesh, &mItemFile } });
                 mResources = std::make_unique<Resource::ResourceSystem>(mVFS.get(), 1.0, nullptr);
                 mPhysics = std::make_unique<PhysicsSystem>(mResources.get(), nullptr, GetNodeTransformRelativeToBase{});
                 Settings::game().mActorCollisionShapeType.set(GetParam().mSetting);
@@ -301,6 +343,16 @@ osg::Geode {
             }
 
             // The actor under test, with its feet at the given place
+            // The object or item of a scene, put at the given place. It is added to the physics by the test.
+            MWWorld::Ptr object(const osg::Vec3f& place)
+            {
+                ESM::Position position{};
+                for (int i = 0; i < 3; ++i)
+                    position.pos[i] = place[i];
+                mObjectRef->mData.setPosition(position);
+                return MWWorld::Ptr(mObjectRef.get());
+            }
+
             ActorFrameData start(const osg::Vec3f& place, ActorFrameParams params = onLand())
             {
                 Actor* const actor = addActor(*mRef, place);
@@ -309,7 +361,7 @@ osg::Geode {
                 if (actor->getCollisionShapeType() != expectedShape())
                     throw std::runtime_error("The test actor did not get the shape this test is for");
                 params.mPhysicsBody = actor->getPhysicsBody();
-                params.mCollisionMask = actor->getCollisionMask();
+                params.mCollisionMask |= actor->getCollisionMask();
                 params.mHalfExtentsZ = actor->getHalfExtents().z();
                 ActorFrameData data(params);
                 data.mPosition = place;
@@ -756,6 +808,115 @@ osg::Geode {
                 step(data, storm);
 
             EXPECT_NEAR(data.mPosition.y(), 75, 1.f);
+        }
+
+        TEST_P(MovementSolverTest, actorWalkingIntoAnObjectTellsItsScripts)
+        {
+            addScene({ ground() });
+            const MWWorld::Ptr wall = object(osg::Vec3f(0, 100, 0));
+            mPhysics->addObject(wall, sWallMesh, {});
+            ASSERT_NE(mPhysics->getObject(wall), nullptr);
+            ActorFrameData data = start(osg::Vec3f(0, 0, 1));
+            settle(data);
+            EXPECT_FALSE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Actor));
+            run(data, 2, forward(100));
+
+            EXPECT_LE(data.mPosition.y(), 100 - halfDepth() + 0.05f);
+            EXPECT_GE(data.mPosition.y(), 100 - halfDepth() - 1.f);
+            EXPECT_TRUE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Actor));
+            EXPECT_FALSE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Player));
+        }
+
+        TEST_P(MovementSolverTest, playerWalkingIntoAnObjectTellsItsScriptsThatItWasThePlayer)
+        {
+            addScene({ ground() });
+            const MWWorld::Ptr wall = object(osg::Vec3f(0, 100, 0));
+            mPhysics->addObject(wall, sWallMesh, {});
+            ASSERT_NE(mPhysics->getObject(wall), nullptr);
+            ActorFrameParams params = onLand();
+            params.mIsPlayer = true;
+            ActorFrameData data = start(osg::Vec3f(0, 0, 1), params);
+            settle(data);
+            run(data, 2, forward(100));
+
+            EXPECT_TRUE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Player));
+            EXPECT_FALSE(mPhysics->isObjectCollidingWith(wall, ScriptedCollisionType_Actor));
+        }
+
+        TEST_P(MovementSolverTest, actorWalkingIntoAMovableItemPushesIt)
+        {
+            addScene({ ground() });
+            const MWWorld::Ptr itemPtr = object(osg::Vec3f(0, 100, 1));
+            mPhysics->addDynamicObject(itemPtr, sItemMesh, {}, 5.f);
+            const DynamicObject* const item = mPhysics->getDynamicObject(itemPtr);
+            ASSERT_NE(item, nullptr);
+            ActorFrameData data = start(osg::Vec3f(0, 0, 1));
+            settle(data);
+            EXPECT_EQ(item->getLinearVelocity(), osg::Vec3f());
+            // The item is not simulated in this test, so it stays where it is and only gains speed
+            run(data, 2, forward(100));
+
+            EXPECT_GT(item->getLinearVelocity().y(), 50);
+            EXPECT_LE(item->getLinearVelocity().y(), 100.5f);
+            EXPECT_NEAR(item->getLinearVelocity().x(), 0, 1.f);
+            EXPECT_LE(data.mPosition.y(), 90 - halfDepth() + 0.5f);
+        }
+
+        TEST_P(MovementSolverTest, actorWithWaterWalkingStandsAndWalksOnWater)
+        {
+            mPhysics->enableWater(0);
+            ActorFrameParams params = inWater(0, -100);
+            params.mCollisionMask = Layers::WATER;
+            ActorFrameData data = start(osg::Vec3f(0, 0, 40), params);
+            run(data, 1, osg::Vec3f());
+
+            EXPECT_TRUE(data.mIsOnGround);
+            EXPECT_TRUE(data.mWalkingOnWater);
+            EXPECT_GE(data.mPosition.z(), 0);
+            EXPECT_LE(data.mPosition.z(), sRestHeight);
+
+            run(data, 1, forward(100));
+            EXPECT_NEAR(data.mPosition.y(), 100, 1.f);
+            EXPECT_TRUE(data.mWalkingOnWater);
+            EXPECT_LE(data.mPosition.z(), sRestHeight);
+        }
+
+        TEST_P(MovementSolverTest, actorWithoutWaterWalkingSinksIntoWater)
+        {
+            mPhysics->enableWater(0);
+            addScene({ boxBetween(osg::Vec3f(-2000, -2000, -700), osg::Vec3f(2000, 2000, -600)) });
+            ActorFrameData data = start(osg::Vec3f(0, 0, 40), inWater(0, -100));
+            run(data, 1, osg::Vec3f());
+
+            // It falls until it swims, and there it stays
+            EXPECT_FALSE(data.mWalkingOnWater);
+            EXPECT_LT(data.mPosition.z(), -100);
+            EXPECT_GT(data.mPosition.z(), -200);
+            EXPECT_EQ(data.mInertia, osg::Vec3f());
+        }
+
+        TEST_P(MovementSolverTest, swimmingActorClimbsAStepUnderWater)
+        {
+            // Water up to 150 units; the step is 30 high
+            addScene({ ground(), boxBetween(osg::Vec3f(-500, 100, 0), osg::Vec3f(500, 800, 30)) });
+            ActorFrameData data = start(osg::Vec3f(0, 0, 10), inWater(150, 100));
+            run(data, 3, forward(100));
+
+            EXPECT_GT(data.mPosition.y(), 200);
+            EXPECT_GT(data.mPosition.z(), 30);
+        }
+
+        TEST_P(MovementSolverTest, waterCreatureDoesNotClimbAStepThatWouldLiftItOutOfTheWater)
+        {
+            // On the step, the top of the creature would be 8 units above the water
+            addScene({ ground(), boxBetween(osg::Vec3f(-500, 100, 0), osg::Vec3f(500, 800, 30)) });
+            ActorFrameParams params = inWater(150, 100);
+            params.mIsAquatic = true;
+            ActorFrameData data = start(osg::Vec3f(0, 0, 10), params);
+            run(data, 3, forward(100));
+
+            EXPECT_LE(data.mPosition.y(), 100 - halfDepth() + 0.05f);
+            EXPECT_NEAR(data.mPosition.z(), 10, 0.5f);
         }
 
         INSTANTIATE_TEST_SUITE_P(Shapes, MovementSolverTest,
